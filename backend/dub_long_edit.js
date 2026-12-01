@@ -209,12 +209,14 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
       if(manualNoticeId===row.segment_id){var notice=document.createElement('p');notice.className='ld-time-notice';notice.setAttribute('role','status');notice.textContent=tr('Set both times manually for precise placement.','أدخل الوقتين يدوياً لتحديد الموضع بدقة.');tools.appendChild(notice);}
       var original=document.createElement('textarea'); original.className='en'; original.dir='ltr'; original.maxLength=2000; original.value=row.text||''; original.setAttribute('aria-label',tr('Original text','النص الأصلي')); original.oninput=function(){change(row,'text',original.value);};
       var caret=false; ['click','keyup','select'].forEach(function(event){original.addEventListener(event,function(){caret=true;});});
-      var controls=document.createElement('div');controls.className='ld-lbtns';tools.appendChild(controls);
-      button(controls,'Enter man.','إدخال يدوي',function(){openPlayer(row);});
+      var controls=document.createElement('div');controls.className='ld-lbtns';
+      var bMan=button(controls,'⏱  Set the times by ear','⏱  ضبط الوقت بالاستماع',function(){openPlayer(row);});
       LisanSpeechRemoval.button(controls,function(){openPlayer(row,'speech-removal');},lang);
-      button(controls,'Split at cursor','تقسيم عند المؤشر',function(){if(!caret){notify('info',tr('Click between two words in the original text, then split.','انقر بين كلمتين في النص الأصلي ثم اضغط التقسيم.'));return;}action(row,'split',{position:original.selectionStart});});
-      button(controls,'+ Insert a line after','+ إدراج سطر بعده',function(){action(row,'insert');});
-      button(controls,'Delete line','حذف السطر',async function(){if(await LisanDialog.confirm(tr('Delete this correction line? The first dub stays saved.','حذف هذا السطر من التصحيحات؟ تظل الدبلجة الأولى محفوظة.'),{danger:true}))action(row,'delete');},true);
+      var removalBtn=controls.lastChild; if(removalBtn===bMan) removalBtn=null; else removalBtn.textContent=tr('🔇  Remove speech from the background','🔇  إزالة الكلام من الخلفية');
+      var bPlay=button(controls,'','',function(){openPlayer(row);}); LisanLineCard.icon(bPlay,'▶',tr('Play the original line and set its time','تشغيل السطر الأصلي وضبط وقته'));
+      var bSplit=button(controls,'','',function(){if(!caret){notify('info',tr('Click between two words in the original text, then split.','انقر بين كلمتين في النص الأصلي ثم اضغط التقسيم.'));return;}action(row,'split',{position:original.selectionStart});}); LisanLineCard.icon(bSplit,'✂',tr('Split at the cursor','تقسيم عند المؤشر'));
+      var bIns=button(controls,'','',function(){action(row,'insert');}); LisanLineCard.icon(bIns,'＋',tr('Insert a line after','إدراج سطر بعده'));
+      var bDel=button(controls,'','',async function(){if(await LisanDialog.confirm(tr('Delete this correction line? The first dub stays saved.','حذف هذا السطر من التصحيحات؟ تظل الدبلجة الأولى محفوظة.'),{danger:true}))action(row,'delete');},true); LisanLineCard.icon(bDel,'🗑',tr('Delete line','حذف السطر')); bDel.classList.add('lc-del');
       var wrap=document.createElement('div');wrap.className='ld-arwrap';var arabic=document.createElement('textarea');arabic.className='ar';arabic.dir='rtl';arabic.maxLength=2000;arabic.value=row.arabic_text||'';arabic.classList.toggle('missing',!arabic.value.trim());arabic.setAttribute('aria-label',tr('Arabic text','النص العربي'));
       var foot=document.createElement('div');foot.className='ld-arfoot';var countText=document.createElement('span');countText.className='ld-cnt';function updateCount(){countText.textContent=arabic.value.length+tr(' characters',' حرفاً');}updateCount();arabic.oninput=function(){change(row,'arabic_text',arabic.value);arabic.classList.toggle('missing',!arabic.value.trim());updateCount();};
       // "How it is said" (1.110.0): the AI's acting note or the customer's own direction; a changed direction selects the line for the new dub.
@@ -224,17 +226,35 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
         var data=await response.json().catch(function(){return {};});
         if(!response.ok){var failure=new Error(data.error||'');failure.code=data.code;throw failure;}
         return data;
-      },onSaved:function(view){row.acting_text=view.acting_text;row.acting_by=view.acting_by;row.acting_note=view.acting_note;selected.add(row.segment_id);box.checked=true;count();}});
-      function dropAiNote(){if(row.acting_by==='ai'){row.acting_text='';row.acting_note='';row.acting_by='';}acting.dropAi();}
+      },onSaved:function(view){row.acting_text=view.acting_text;row.acting_by=view.acting_by;row.acting_note=view.acting_note;selected.add(row.segment_id);box.checked=true;count();if(typeof card!=='undefined'&&card)card.setActingChip(view);}});
+      function dropAiNote(){if(row.acting_by==='ai'){row.acting_text='';row.acting_note='';row.acting_by='';}acting.dropAi();if(typeof card!=='undefined'&&card)card.setActingChip(row);}
       original.addEventListener('input',dropAiNote);
       var right=document.createElement('div');right.className='ld-foot-r';stylePicker(right,row,dropAiNote);waqfPicker(right,row);
-      button(right,'Check style from audio','فحص الأسلوب بالصوت',function(){checkStyle(row);});
+      var bStyle=button(right,'','',function(){checkStyle(row);}); LisanLineCard.icon(bStyle,'🎧',tr('Check style from audio','فحص الأسلوب بالصوت'));
       // "Improve the acting" (1.111.0): the next correction dub acts this line again like the original actor, in the same voice
       var actBtn=button(right,'','',function(){if(working)return;var on=!row.acting_seed;change(row,'acting_seed',on);if(on){selected.add(row.segment_id);box.checked=true;count();notify('info',tr('This line will be acted again like the original actor when you dub the selected lines. It needs the original file (attach it if asked).','سيُعاد أداء هذا السطر كما أدّاه الممثل الأصلي عند دبلجة الأسطر المحددة. يحتاج ذلك إلى الملف الأصلي (أرفقه إذا طُلب منك).'));}actLabel();});
-      function actLabel(){actBtn.textContent=row.acting_seed?tr('🎭 Acting like the original ✓','🎭 أداء كالأصل ✓'):tr('🎭 Improve the acting','🎭 حسّن الأداء التمثيلي');actBtn.title=tr('Acts this line again like the original actor, in the same voice, checked word by word. If the result is not right, the line keeps its current voice and the credit is given back.','يُعيد أداء هذا السطر كما أدّاه الممثل الأصلي، بالصوت نفسه، مع مراجعة الكلمات. إذا لم تكن النتيجة صحيحة يبقى السطر بصوته الحالي ويُردّ الرصيد.');}
+      LisanLineCard.icon(actBtn,'🎭','');
+      function actLabel(){actBtn.classList.toggle('on',!!row.acting_seed);actBtn.setAttribute('aria-label',row.acting_seed?tr('Acting like the original ✓','أداء كالأصل ✓'):tr('Improve the acting','حسّن الأداء التمثيلي'));actBtn.title=(row.acting_seed?tr('Acting like the original ✓ — ','أداء كالأصل ✓ — '):tr('Improve the acting — ','حسّن الأداء التمثيلي — '))+tr('Acts this line again like the original actor, in the same voice, checked word by word. If the result is not right, the line keeps its current voice and the credit is given back.','يُعيد أداء هذا السطر كما أدّاه الممثل الأصلي، بالصوت نفسه، مع مراجعة الكلمات. إذا لم تكن النتيجة صحيحة يبقى السطر بصوته الحالي ويُردّ الرصيد.');}
       actLabel();
-      button(right,'Tashkeel','تشكيل',function(){action(row,'tashkeel');});button(right,'Translate again','أعد الترجمة',function(){action(row,'retranslate');});
-      foot.append(countText,right);wrap.append(arabic,acting.el,foot);line.append(tools,original,wrap);$('lines').appendChild(line);
+      var bTash=button(right,'','',function(){action(row,'tashkeel');}); LisanLineCard.icon(bTash,'حَ',tr('Add tashkeel','أضف التشكيل'));
+      var bRe=button(right,'','',function(){action(row,'retranslate');}); LisanLineCard.icon(bRe,'🔄',tr('Translate again','أعد الترجمة'));
+      // 1.112.0: the line as a tidy card (line_card.js), the same as on the long-dub page
+      label.className='lc-pick'; label.lastChild.textContent=tr(' Correct',' تصحيح');
+      var tfs=tools.querySelectorAll('.ld-tf, label:not(.lc-pick)');
+      speaker.classList.add('lc-chip');
+      var picker=right.querySelector('.ld-edit-style'), ending=right.querySelector('.ld-waqf');
+      var spIndex=Math.max(0,state.speaker_list.findIndex(function(x){return x.id===row.speaker_id;}));
+      var card=LisanLineCard.build({card:line,lang:lang,pick:label,number:page*10+index+1,speakerIndex:spIndex,
+        times:[tfs[0],tfs[1]],warnings:[badge,typeof vg!=='undefined'?vg:null],
+        icons:[actBtn,bPlay,bSplit,bIns,bDel],more:[bMan,removalBtn],notes:[warning,typeof notice!=='undefined'?notice:null],
+        original:original,arabic:arabic,arabicIcons:[bRe,bTash],bodyExtra:[countText],
+        chips:[speaker,picker,bStyle,ending],acting:acting});
+      bStyle.classList.remove('lc-chip');
+      card.setActingChip(row);
+      var origSaved=acting.set; acting.set=function(v){origSaved(v);card.setActingChip(v);};
+      var nextRow=state.segments[state.segments.indexOf(row)+1];
+      function refit(){card.fit(arabic.value,row.start,row.end,nextRow?nextRow.start:null);} refit(); arabic.addEventListener('input',refit);
+      $('lines').appendChild(line);
     });count();refreshOverlaps();setBusy(working);
   }
   function statusText(job) {

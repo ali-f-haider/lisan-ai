@@ -10561,6 +10561,12 @@ def longdub_editor_js():
     return FileResponse(BASE_DIR / "longdub_editor.js", media_type="application/javascript", headers=_NO_CACHE_HEADERS)
 
 
+@app.get("/line_card.js")
+def line_card_js():
+    """The line card of the long-dub page and the correction page (1.112.0)."""
+    return FileResponse(BASE_DIR / "line_card.js", media_type="application/javascript", headers=_NO_CACHE_HEADERS)
+
+
 @app.get("/acting_field.js")
 def acting_field_js():
     """The "How it is said" field (1.110.0), shared by the short dub, the long dub and the correction page."""

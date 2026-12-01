@@ -123,7 +123,7 @@
 <script src="/source_language.js"></script>
 <script src="/dialogs.js"></script>
 <script src="/longdub_editor.js"></script>
-<script src="/longdub_player.js"></script><script src="/acting_field.js"></script><script src="/speech_removal.js"></script>
+<script src="/longdub_player.js"></script><script src="/acting_field.js"></script><script src="/line_card.js"></script><script src="/speech_removal.js"></script>
 <script src="/background_review.js"></script>
 <script>
 // ---- Dark mode (same key + logic as account.html) ----
@@ -189,7 +189,7 @@ var T = {
     roNote: "This project is finished, so its lines can't be edited here. They are shown for your reference.",
     roNone: "No lines were found for this project.",
     enterMan: "Enter man.", enterManHint: "Open the original and set this line's start and end yourself, by ear, to the millisecond.",
-    unheardNote: "The AI did not hear any speech in this time range. If you can hear words here, click \"Enter man.\" and set the exact start and end yourself. A line you time by hand is dubbed just like the lines the AI found.",
+    unheardNote: "The AI did not hear any speech in this time range. If you can hear words here, press ▶ and set the exact start and end yourself. A line you time by hand is dubbed just like the lines the AI found.",
     detEdit: "Edit name and description", detSave: "Save", detCancel: "Cancel",
     needFileToDub: "Attach your original file above to enable dubbing.",
     redoBtn: "Redo this project", redoWorking: "Creating…", redoOk: "Create the new project",
@@ -494,7 +494,7 @@ var T = {
     roNote: "هذا المشروع منتهٍ، لذلك لا يمكن تعديل أسطره هنا. تُعرض للاطلاع فقط.",
     roNone: "لم يُعثر على أسطر لهذا المشروع.",
     enterMan: "إدخال يدوي", enterManHint: "افتح الملف الأصلي وحدّد بداية هذا السطر ونهايته بنفسك بالسمع وبدقة الميلي ثانية.",
-    unheardNote: "لم يسمع الذكاء الاصطناعي أي كلام في هذا المدى الزمني. إذا كنت تسمع كلاماً هنا فاضغط «إدخال يدوي» وحدّد البداية والنهاية بدقة بنفسك. السطر الذي تحدّد وقته يدوياً يُدبلج تماماً مثل الأسطر التي وجدها الذكاء الاصطناعي.",
+    unheardNote: "لم يسمع الذكاء الاصطناعي أي كلام في هذا المدى الزمني. إذا كنت تسمع كلاماً هنا فاضغط ▶ وحدّد البداية والنهاية بدقة بنفسك. السطر الذي تحدّد وقته يدوياً يُدبلج تماماً مثل الأسطر التي وجدها الذكاء الاصطناعي.",
     detEdit: "تعديل الاسم والوصف", detSave: "حفظ", detCancel: "إلغاء",
     needFileToDub: "أرفق ملفك الأصلي في الأعلى لتفعيل الدبلجة.",
     redoBtn: "إعادة هذا المشروع", redoWorking: "جارٍ الإنشاء…", redoOk: "إنشاء المشروع الجديد",
@@ -2622,9 +2622,10 @@ function buildRow(s) {
       return flushSave().then(function () { return api("POST", "/api/longdub/" + cur.id + "/acting", { segment_id: s.segment_id, text: text }); })
         .then(function (r) { if (!r.ok) { var e = new Error(r.data.error || ""); e.code = r.data.code; throw e; } return r.data; });
     },
-    onSaved: function (v) { s.acting_text = v.acting_text; s.acting_by = v.acting_by; s.acting_note = v.acting_note; pricePreview = null; } });
+    onSaved: function (v) { s.acting_text = v.acting_text; s.acting_by = v.acting_by; s.acting_note = v.acting_note; pricePreview = null; if (card) card.setActingChip(v); } });
+  var card = null;
   // The AI's note belongs to the English and the style it was heard with: changing either drops it (the server does the same).
-  function dropAiNote() { if (s.acting_by === "ai") { s.acting_text = ""; s.acting_note = ""; s.acting_by = ""; } acting.dropAi(); }
+  function dropAiNote() { if (s.acting_by === "ai") { s.acting_text = ""; s.acting_note = ""; s.acting_by = ""; } acting.dropAi(); if (card) card.setActingChip(s); }
   var emoPick = makeEmoPicker(s.emotion, function (v) { s.emotion = v; queueSave(s.segment_id, "emotion", v); pricePreview = null; dropAiNote(); });
   var footR = document.createElement("div"); footR.className = "ld-foot-r";
   var styleCheck = document.createElement("button"); styleCheck.type = "button"; styleCheck.className = "btn-plain";
@@ -2642,8 +2643,36 @@ function buildRow(s) {
   };
   footR.appendChild(makeWaqfPicker(s)); footR.appendChild(emoPick.el); footR.appendChild(styleCheck); footR.appendChild(btnTash); footR.appendChild(btn);
   foot.appendChild(cnt); foot.appendChild(footR);
-  wrap.appendChild(ar); wrap.appendChild(acting.el); wrap.appendChild(foot);
-  row.appendChild(time); row.appendChild(en); row.appendChild(wrap);
+  // 1.112.0: the line as a tidy card (line_card.js): icons in the header, the rare actions under ⋯, chips in one row
+  var removalBtn = Array.prototype.filter.call(lb.children, function (c) { return [bMan, bSplit, bIns, bDel].indexOf(c) < 0; })[0] || null;
+  var bPlay = document.createElement("button"); bPlay.type = "button";
+  LisanLineCard.icon(bPlay, "▶", LANG === "ar" ? "تشغيل السطر الأصلي وضبط وقته" : "Play the original line and set its time");
+  bPlay.addEventListener("click", function () { openPlayer(s); });
+  bMan.textContent = LANG === "ar" ? "⏱  ضبط الوقت بالاستماع" : "⏱  Set the times by ear"; bMan.title = T.enterManHint;
+  if (removalBtn) removalBtn.textContent = (LANG === "ar" ? "🔇  إزالة الكلام من الخلفية" : "🔇  Remove speech from the background");
+  LisanLineCard.icon(bSplit, "✂", T.splitLine + " — " + T.splitHint);
+  LisanLineCard.icon(bIns, "＋", T.insertLine.replace(/^\+\s*/, ""));
+  LisanLineCard.icon(bDel, "🗑", T.deleteLine); bDel.classList.add("lc-del"); bDel.style.padding = ""; bDel.style.fontSize = "";
+  LisanLineCard.icon(btn, "🔄", T.retranslate);
+  LisanLineCard.icon(btnTash, "حَ", T.tashkeel + " — " + T.tashkeelHint);
+  LisanLineCard.icon(styleCheck, "🎧", LANG === "ar" ? "فحص الأسلوب بالصوت" : "Check style from audio");
+  sel.classList.add("lc-chip");
+  var spIndex = Math.max(0, (spk || []).findIndex(function (x) { return x.id === s.speaker_id; }));
+  card = LisanLineCard.build({
+    card: row, lang: LANG, number: segs.indexOf(s) + 1, speakerIndex: spIndex,
+    times: [tf0.wrap, tf1.wrap],
+    warnings: [spkBadge, cutMark, genMark, txtMark, typeof visual !== "undefined" ? visual : null],
+    icons: [bPlay, bSplit, bIns, bDel], more: [bMan, removalBtn],
+    notes: [typeof warning !== "undefined" ? warning : null, typeof notice !== "undefined" ? notice : null, terr],
+    original: en, arabic: ar, arabicIcons: [btn, btnTash],
+    bodyExtra: [cnt, typeof enote !== "undefined" ? enote : null],
+    chips: [sel, emoPick.el, styleCheck, makeWaqfPicker(s)], acting: acting
+  });
+  styleCheck.classList.remove("lc-chip");
+  card.setActingChip(s);
+  function refit() { var i = segs.indexOf(s), nx = segs[i + 1]; card.fit(ar.value, s.start, s.end, nx ? nx.start : null); }
+  refit();
+  ar.addEventListener("input", refit);
   if (s.heard === false) { var un = document.createElement("div"); un.className = "ld-unheard"; un.textContent = T.unheardNote; row.appendChild(un); }
   bMan.addEventListener("click", function () { openPlayer(s); });
 
@@ -2678,8 +2707,8 @@ function buildRow(s) {
   bSplit.addEventListener("click", function () {
     if (!caretSet) { alertMsg(T.splitHint); return; }
     var pos = en.selectionStart;
-    var restore = function () { bSplit.disabled = false; bSplit.textContent = T.splitLine; };
-    bSplit.disabled = true; bSplit.textContent = T.splitting;
+    var restore = function () { bSplit.disabled = false; bSplit.textContent = "✂"; };
+    bSplit.disabled = true; bSplit.textContent = "…";
     lineOp(function () { return api("POST", "/api/longdub/" + cur.id + "/segments/split", { segment_id: s.segment_id, position: pos }); },
       function (r) {
         restore();
@@ -2707,13 +2736,13 @@ function buildRow(s) {
     renderSpeakers();
   });
   btnTash.addEventListener("click", function () {
-    btnTash.disabled = true; btnTash.textContent = T.tashkeelWorking;
+    btnTash.disabled = true; btnTash.textContent = "…";
     flushSave().then(function () { return api("POST", "/api/longdub/" + cur.id + "/tashkeel", { segment_id: s.segment_id }); }).then(function (r) {
-      btnTash.disabled = false; btnTash.textContent = T.tashkeel;
+      btnTash.disabled = false; btnTash.textContent = "حَ";
       if (!r.ok) { alertMsg(safeErr(r.data.error, T.tashkeelFail)); return; }
       s.arabic_text = r.data.arabic_text || s.arabic_text; ar.value = s.arabic_text; autosize(ar); pricePreview = null;
       ar.classList.toggle("missing", !ar.value.trim()); cnt.textContent = T.chars(ar.value.length); updateCount();
-    }).catch(function () { btnTash.disabled = false; btnTash.textContent = T.tashkeel; });
+    }).catch(function () { btnTash.disabled = false; btnTash.textContent = "حَ"; });
   });
   en.addEventListener("input", function () { s.text = en.value; queueSave(s.segment_id, "text", en.value); autosize(en); dropAiNote(); });
   ar.addEventListener("input", function () {
@@ -2721,14 +2750,14 @@ function buildRow(s) {
     ar.classList.toggle("missing", !ar.value.trim()); cnt.textContent = T.chars(ar.value.length); updateCount();
   });
   btn.addEventListener("click", function () {
-    btn.disabled = true; btn.textContent = T.retranslating;
+    btn.disabled = true; btn.textContent = "…";
     flushSave().then(function () { return api("POST", "/api/longdub/" + cur.id + "/retranslate", { segment_id: s.segment_id }); }).then(function (r) {
-      btn.disabled = false; btn.textContent = T.retranslate;
+      btn.disabled = false; btn.textContent = "🔄";
       if (!r.ok) { alertMsg(safeErr(r.data.error, T.retranslateFail)); return; }
       s.arabic_text = r.data.arabic_text || ""; ar.value = s.arabic_text; autosize(ar); pricePreview = null;
       if (r.data.emotion) { if (r.data.emotion !== s.emotion) dropAiNote(); s.emotion = r.data.emotion; emoPick.set(s.emotion); }
       ar.classList.toggle("missing", !ar.value.trim()); cnt.textContent = T.chars(ar.value.length); updateCount();
-    }).catch(function () { btn.disabled = false; btn.textContent = T.retranslate; });
+    }).catch(function () { btn.disabled = false; btn.textContent = "🔄"; });
   });
   setTimeout(function () { autosize(en); autosize(ar); }, 0);
   return row;
