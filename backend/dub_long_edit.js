@@ -229,6 +229,10 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
       original.addEventListener('input',dropAiNote);
       var right=document.createElement('div');right.className='ld-foot-r';stylePicker(right,row,dropAiNote);waqfPicker(right,row);
       button(right,'Check style from audio','فحص الأسلوب بالصوت',function(){checkStyle(row);});
+      // "Improve the acting" (1.111.0): the next correction dub acts this line again like the original actor, in the same voice
+      var actBtn=button(right,'','',function(){if(working)return;var on=!row.acting_seed;change(row,'acting_seed',on);if(on){selected.add(row.segment_id);box.checked=true;count();notify('info',tr('This line will be acted again like the original actor when you dub the selected lines. It needs the original file (attach it if asked).','سيُعاد أداء هذا السطر كما أدّاه الممثل الأصلي عند دبلجة الأسطر المحددة. يحتاج ذلك إلى الملف الأصلي (أرفقه إذا طُلب منك).'));}actLabel();});
+      function actLabel(){actBtn.textContent=row.acting_seed?tr('🎭 Acting like the original ✓','🎭 أداء كالأصل ✓'):tr('🎭 Improve the acting','🎭 حسّن الأداء التمثيلي');actBtn.title=tr('Acts this line again like the original actor, in the same voice, checked word by word. If the result is not right, the line keeps its current voice and the credit is given back.','يُعيد أداء هذا السطر كما أدّاه الممثل الأصلي، بالصوت نفسه، مع مراجعة الكلمات. إذا لم تكن النتيجة صحيحة يبقى السطر بصوته الحالي ويُردّ الرصيد.');}
+      actLabel();
       button(right,'Tashkeel','تشكيل',function(){action(row,'tashkeel');});button(right,'Translate again','أعد الترجمة',function(){action(row,'retranslate');});
       foot.append(countText,right);wrap.append(arabic,acting.el,foot);line.append(tools,original,wrap);$('lines').appendChild(line);
     });count();refreshOverlaps();setBusy(working);
@@ -274,7 +278,10 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
       var quote=await api('/api/longdub/'+id+'/corrections/quote','POST',{selected:ids});
       if(!Number.isInteger(quote.max_total)||quote.max_total<0)throw new Error(tr('The price is unavailable.','السعر غير متاح.'));
       if(!ids.length&&quote.max_total>0&&(!backgroundPrice||backgroundPrice.id!==id||backgroundPrice.token!==quote.token)){backgroundPrice={id:id,token:quote.token,max:quote.max_total};count();notify('info',tr('Check the price on the button, then click Export background again.','تحقق من السعر على الزر، ثم اضغط تصدير الخلفية مرة أخرى.'));return;}
-      if(ids.length>1){var question=tr('Dub '+ids.length+' selected lines for up to '+quote.max_total+' credits?','دبلجة '+ids.length+' أسطر محددة بحد أقصى '+quote.max_total+' رصيداً؟');if(!await LisanDialog.confirm(question))return;}
+      var actingNote=quote.acting?tr(' This includes up to '+quote.acting+' credits for acting '+(quote.acting_ids||[]).length+' line(s) like the original; lines that keep their current voice are given back.',' يشمل ذلك حتى '+quote.acting+' رصيداً لإعادة أداء '+(quote.acting_ids||[]).length+' سطر كالأصل، ويُردّ رصيد الأسطر التي تبقى بصوتها الحالي.'):'';
+      var askedActing=state.segments.filter(function(r){return r.acting_seed&&ids.indexOf(r.segment_id)>=0;}).length;
+      if(askedActing&&!(quote.acting_ids||[]).length)notify('info',tr('Attach the original file to act lines like the original. Without it they are dubbed with the current voice.','أرفق الملف الأصلي لإعادة أداء الأسطر كالأصل. بدونه تُدبلج بالصوت الحالي.'));
+      if(ids.length>1||actingNote){var question=tr('Dub '+ids.length+' selected lines for up to '+quote.max_total+' credits?','دبلجة '+ids.length+' أسطر محددة بحد أقصى '+quote.max_total+' رصيداً؟')+actingNote;if(!await LisanDialog.confirm(question))return;}
       var job=await api('/api/longdub/'+id+'/corrections/dub','POST',{selected:ids,token:quote.token});state.busy=true;progress(job);await poll();await refreshCredits().catch(function(){$('balance').textContent='…';});
     }catch(ex){error(ex);}finally{if(!state||!state.busy)setBusy(false);}
   };

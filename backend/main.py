@@ -67,6 +67,7 @@ import fal_usage
 import longdub_edits
 import emotion_review
 import acting_direction
+import seed_acting
 from media_paths import resolve_job_audio, find_job_video, job_background_audio
 from shortdub_paths import line_audio_path, begin_operation, finish_operation, operation_active
 from shortdub_billing import studio_quote, debit_confirmed
@@ -4862,6 +4863,20 @@ def _short_quote(req, regenerate=False):
     # Regeneration buys only this line's new voice. Analysis is settled with
     # a full dub; it must not be rebilled with every line or subsequent dub.
     quote = studio_quote(characters, {} if regenerate else usage_bucket(req.job_id), cfg)
+    # Film-like acting (1.111.0, seed_acting): every line while the admin switch is on, or the one line of "Improve the acting".
+    # At most this much; the lines that keep their standard voice are not charged (a full dub) -- see _run_short_generate.
+    import seed_acting
+    import config as _config
+    fal_key, gem_key = _config.FAL_API_KEY, _config.GEMINI_API_KEY
+    acting_lines = 0
+    if seed_acting.ready(fal_key, gem_key):
+        if regenerate:
+            acting_lines = 1 if (getattr(req, "better_acting", False) or seed_acting.enabled(fal_key, gem_key)) and req.segment.arabic_text.strip() else 0
+        elif seed_acting.enabled(fal_key, gem_key):
+            acting_lines = sum(1 for s_ in req.segments if s_.arabic_text.strip())
+    quote["acting"] = seed_acting.line_price(acting_lines)
+    quote["acting_per_line"] = seed_acting.settings()["per_line"]
+    quote["credits"] += quote["acting"]
     quote["required_balance"] = max(quote["credits"], int(cfg.get("minReserve", 20))) if not regenerate else quote["credits"]
     return quote
 
@@ -4914,6 +4929,9 @@ def _run_short_generate(req, uid, quote):
                 progress["result"] = dict(progress.get("result") or {}, credits_charged=charged)
             return
         result = progress.get("result") or {}
+        if quote.get("acting"):       # film-like acting: only the lines that really got it are charged
+            used = min(int(quote["acting"]), int(result.get("acting_used") or 0) * int(quote.get("acting_per_line") or 1))
+            quote = dict(quote, credits=quote["credits"] - int(quote["acting"]) + used)
         balance = deduct_credits(uid, quote["credits"], "generate", req.job_id, result.get("final_duration"))
         if not debit_confirmed(balance):
             progress.update(status="error", error="Audio was generated, but payment could not be confirmed. Please contact support before retrying.")
@@ -4975,6 +4993,7 @@ def generate(req: GenerateRequest, request: Request):
     # see GenerateRequest.speaker_voice_engines' comment for why.
     if quote is None:
         _resolve_short_voices(req)
+    req.acting = bool(quote and quote.get("acting"))         # film-like acting: decided here, never by the page
     # Keyed by job_id (not a single shared "generate" slot) so two jobs
     # running at the same time â€” two users, or two tabs â€” never overwrite
     # each other's progress/result, and credits never get charged against
@@ -5015,7 +5034,9 @@ def regenerate_line(req: RegenerateLineRequest, request: Request):
         if payment_error is not None:
             payload = json.loads(payment_error.body) if hasattr(payment_error, "body") else payment_error.content
             raise RequestProblem(payload["error"], payment_error.status_code, operation_complete=True)
+        req.acting = bool(quote.get("acting"))       # film-like acting: decided here, never by the page
         return quote["credits"]
+    req.acting = False
     def generate_take():
         req.elevenlabs_api_key = ELEVENLABS_API_KEY
         req.inworld_api_key = INWORLD_API_KEY
@@ -5860,6 +5881,27 @@ def admin_onboarding_preview(request: Request, step: int = 1, lang: str = "ar"):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     subject, body_html, _ = onboarding.render(step if step in onboarding.STEPS else 1, "ar" if lang == "ar" else "en", "", 100)
     return {"subject": subject, "html": body_html}
+
+
+@app.get("/api/admin/seed_acting")
+def admin_seed_acting_get(request: Request):
+    """Film-like acting (1.111.0): the switch, the price per line and whether the keys it needs are set."""
+    if not _admin_check(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {**seed_acting.settings(), "ready": seed_acting.ready(FAL_API_KEY, GEMINI_API_KEY)}
+
+
+class AdminSeedActing(BaseModel):
+    on: bool = False
+    per_line: int = 1
+
+
+@app.post("/api/admin/seed_acting")
+def admin_seed_acting_post(body: AdminSeedActing, request: Request):
+    if not _admin_check(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    st = seed_acting.set_settings(on=body.on, per_line=body.per_line)
+    return {**st, "ready": seed_acting.ready(FAL_API_KEY, GEMINI_API_KEY)}
 
 
 def _picture_num(value, default):

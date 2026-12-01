@@ -547,6 +547,14 @@ code { background: #0f172a; padding: 1px 5px; border-radius: 3px; font-size: 12p
         <button class="btn" onclick="savePricing()">💾 Save voice engine</button>
       </div>
 
+      <div class="card" id="cardSeedActing">
+        <h3>🎭 Film-like acting <span class="pill" id="saPill">—</span></h3>
+        <p class="muted" style="margin-bottom:12px;">When this is on, every line of every short dub and long dub is spoken a second time by Seed Audio 1.5 (on fal): with Lisan's own voice of that speaker as the voice sample and the original line as the acting sample, so it sounds like our voice but acts like the original actor. The AI then listens to each take and compares it with the Arabic text; a missing or mispronounced word gets one more try, and if that fails too, or Seed refuses the line, or it is too long for its time, the line keeps its normal Inworld voice and that line is not charged (in the long dub and the correction page it is given back; in the short dub it is not taken). The "🎭" buttons (short dub table) and "Improve the acting" (correction page) work even when this is off. Our cost is about half a cent per line ($0.15 per minute of speech, plus the word check). Needs <code>FAL_API_KEY</code> and the Gemini key.</p>
+        <label><input type="checkbox" id="saOn" onchange="saSave()"> Use it for every line of every dub</label><br>
+        <label style="margin-top:8px;display:inline-block;">Price per line (credits, 1 credit = 1 cent): <input type="number" id="saPerLine" min="0" max="20" step="1" style="width:70px;" onchange="saSave()"></label>
+        <span class="muted" id="saMsg"></span>
+      </div>
+
       <div class="card" id="cardInworld">
         <h3>Inworld AI <span class="pill" id="pillInworld">—</span> <span class="status-chip" data-status="inworld">—</span></h3>
         <p class="muted" style="margin-bottom:16px;">Used for: voice cloning and Arabic speech in Dub Long Video (always) and in short dubs (when selected above). Inworld bills by characters of speech; this page cannot read its invoice, so compare the rates below with a real Inworld invoice after a few jobs. Published prices seemed to be roughly $15–35 per million characters, far below what these rates charge.</p>
@@ -1242,7 +1250,7 @@ function actSortHeads() {
   });
 }
 async function loadActivity() {
-  obLoad();
+  obLoad(); saLoad();
   const days = document.getElementById('actDays').value || '7';
   document.getElementById('actTotals').textContent = 'Loading…';
   const r = await api('/api/admin/activity?days=' + encodeURIComponent(days));
@@ -1358,6 +1366,21 @@ async function copyAllTraces() {
     LisanDialog.alert(text, { title: 'Short-dub logs (select and copy)' });
     msg.textContent = '';
   }
+}
+// 1.111.0: film-like acting (seed_acting.py)
+function saShow(d) {
+  document.getElementById('saOn').checked = !!d.on;
+  document.getElementById('saPerLine').value = d.per_line;
+  const pill = document.getElementById('saPill');
+  pill.textContent = !d.ready ? 'keys missing' : d.on ? 'on' : 'off';
+  pill.className = 'pill ' + (d.on && d.ready ? 'on' : 'off');
+  document.getElementById('saMsg').textContent = d.ready ? '' : ' FAL_API_KEY or the Gemini key is missing in Railway, so it cannot run.';
+}
+async function saLoad() { const r = await api('/api/admin/seed_acting'); if (r.ok) saShow(r.data); }
+async function saSave() {
+  const per = parseInt(document.getElementById('saPerLine').value, 10);
+  const r = await api('/api/admin/seed_acting', { method: 'POST', body: JSON.stringify({ on: document.getElementById('saOn').checked, per_line: Number.isFinite(per) ? per : 1 }) });
+  if (r.ok) { saShow(r.data); toast('Film-like acting saved.'); } else LisanDialog.alert(r.data.error || 'Could not save.', { type: 'error' });
 }
 // 1.108.0: getting-started emails (onboarding.py)
 function obShow(d) {

@@ -1,0 +1,269 @@
+"""Film-like acting: a line spoken again by Seed Audio 1.5 (on fal), acted like the original line (1.111.0).
+
+Ali's listening test (1 Dec 2026, The Switch, 6 angry lines): Seed with two voice samples won on every line, with a big gap to the
+Inworld acting -- sample 1 is Lisan's own Arabic voice for that speaker (so the voice stays ours), sample 2 is the ORIGINAL line
+(so Seed hears how the actor said it). The earlier whole-clip test also showed Seed's weak points, so every take here is checked:
+  - the AI listens to the take and compares it with the Arabic text; a missing, added or mispronounced word fails it, one more take
+    is tried, and when that fails too the line keeps its Inworld take (the dub is never worse than without this);
+  - a take Seed refuses (its content checker, mostly famous voices) keeps the Inworld take;
+  - the Arabic is written in the standard Unicode order (NFC) before it is sent: with the shadda before the vowel Seed refuses the
+    line ("The prompt must include the complete text to be spoken", measured 1 Dec 2026);
+  - a sample must be 2-30 s long: short original lines are padded with silence.
+
+Used by the long dub (every line, when the admin switch is on, see longdub_service), by the short dub (generate_worker and the
+line button) and by the long-dub correction page (the line button). The admin switch and the price per line live in
+DATA_DIR/seed_acting/settings.json (no database change). Nothing here raises; every function returns a plain result.
+"""
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from config import DATA_DIR
+
+MODEL = "bytedance/seed-audio-1.5/text-to-audio"
+USD_PER_MIN = 0.15                      # fal price of Seed Audio 1.5 text-to-audio, per minute of speech made (1 Dec 2026)
+DEFAULT_PER_LINE = 1                    # credits per line for the customer (1 credit = 1 cent; our cost is about half a cent)
+DEFAULT_WORKERS = 4                     # takes made at the same time (each takes about 15-30 s)
+CALL_TIMEOUT_SEC = 150
+MIN_SAMPLE_SEC = 2.0
+MAX_SAMPLE_SEC = 29.0
+TRIES = 2
+_FOLDER = Path(DATA_DIR) / "seed_acting"
+_FILE = _FOLDER / "settings.json"
+_lock = threading.Lock()
+
+# What Lisan's own voice reads for the voice sample (once per speaker and job): calm, ordinary Arabic, about 8-10 seconds.
+SAMPLE_TEXT = ("مَرْحَبًا، هٰذَا صَوْتِي فِي حَدِيثٍ عَادِيٍّ. أَتَكَلَّمُ بِهُدُوءٍ وَوُضُوحٍ، ثُمَّ أَسْأَلُ: كَيْفَ حَالُكَ الْيَوْمَ؟ "
+               "وَأُجِيبُ: بِخَيْرٍ، وَالْحَمْدُ لِلّٰهِ، شُكْرًا لَكَ.")
+
+
+# ------------------------------------------------------------------ admin switch and price
+
+def settings():
+    """{"on": bool, "per_line": int, "workers": int}. Off until the admin switches it on."""
+    try:
+        d = json.loads(_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        d = {}
+    try:
+        per_line = max(0, min(20, int(d.get("per_line", DEFAULT_PER_LINE))))
+    except (TypeError, ValueError):
+        per_line = DEFAULT_PER_LINE
+    try:
+        workers = max(1, min(8, int(d.get("workers", DEFAULT_WORKERS))))
+    except (TypeError, ValueError):
+        workers = DEFAULT_WORKERS
+    return {"on": d.get("on") is True, "per_line": per_line, "workers": workers}
+
+
+def set_settings(on=None, per_line=None):
+    cur = settings()
+    if on is not None:
+        cur["on"] = bool(on)
+    if per_line is not None:
+        try:
+            cur["per_line"] = max(0, min(20, int(per_line)))
+        except (TypeError, ValueError):
+            pass
+    try:
+        with _lock:
+            _FOLDER.mkdir(parents=True, exist_ok=True)
+            tmp = _FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cur), encoding="utf-8")
+            os.replace(tmp, _FILE)
+    except Exception as ex:
+        print(f"[seed_acting] settings not saved: {ex}")
+    return settings()
+
+
+def ready(fal_key, gemini_key):
+    """Can takes be made at all (both keys are needed: Seed makes the take, the AI checks the words)."""
+    return bool((fal_key or "").strip()) and bool((gemini_key or "").strip())
+
+
+def enabled(fal_key, gemini_key):
+    """The admin switch is on and the keys are there: every line of a dub gets a take."""
+    return settings()["on"] and ready(fal_key, gemini_key)
+
+
+def line_price(n_lines):
+    """Credits for the film-like acting of n lines."""
+    return max(0, int(n_lines)) * settings()["per_line"]
+
+
+# ------------------------------------------------------------------ samples
+
+def clean_text(text):
+    """The Arabic as Seed must get it: standard Unicode order (NFC), one line."""
+    return unicodedata.normalize("NFC", " ".join(str(text or "").split()))
+
+
+def _dur(path):
+    try:
+        import ffmpeg_utils
+        return float(ffmpeg_utils.get_media_duration(path) or 0)
+    except Exception:
+        return 0.0
+
+
+def _ffmpeg(cmd):
+    import ffmpeg_utils
+    ffmpeg_utils.run_ffmpeg(cmd)
+
+
+def original_clip(source, start, end, out_path):
+    """The original line (the actor's own delivery) as an mp3 of 2-29 s (shorter lines are padded with silence). Path or None."""
+    try:
+        a = max(0.0, float(start) - 0.1)
+        b = float(end) + 0.15
+        if b - a > MAX_SAMPLE_SEC:
+            b = a + MAX_SAMPLE_SEC
+        if b - a < 0.2:
+            return None
+        _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", str(source),
+                 "-af", f"apad=whole_dur={MIN_SAMPLE_SEC + 0.3:.1f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(out_path)])
+        return Path(out_path) if MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1 else None
+    except Exception as ex:
+        print(f"[seed_acting] original clip not made: {type(ex).__name__}")
+        return None
+
+
+def voice_sample(synth, out_path):
+    """Lisan's own voice for one speaker: synth(text) -> audio bytes (the speaker's Inworld/ElevenLabs voice) reads SAMPLE_TEXT.
+    Made once (an existing file is reused). Path or None."""
+    out_path = Path(out_path)
+    try:
+        if out_path.exists() and MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1:
+            return out_path
+        audio = synth(SAMPLE_TEXT)
+        if not audio:
+            return None
+        raw = out_path.with_suffix(".raw")
+        raw.write_bytes(audio)
+        _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), "-af", f"apad=whole_dur={MIN_SAMPLE_SEC + 0.3:.1f}",
+                 "-t", f"{MAX_SAMPLE_SEC:.1f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(out_path)])
+        try:
+            raw.unlink()
+        except Exception:
+            pass
+        return out_path if MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1 else None
+    except Exception as ex:
+        print(f"[seed_acting] voice sample not made: {type(ex).__name__}: {str(ex)[:120]}")
+        return None
+
+
+# ------------------------------------------------------------------ one take
+
+def prompt_for(text, feeling=""):
+    """Sample 1 = the voice (ours), sample 2 = the acting (the original line); the words in «» exactly."""
+    feel = re.sub(r"[^A-Za-z ,'-]", "", str(feeling or ""))[:80].strip()
+    return ("Speaker 1 uses the voice of @Audio1 (keep exactly this voice). Speaker 1 performs the line exactly the way the actor in "
+            "@Audio2 performs it: the same emotion, energy, loudness, pace, pauses and emphasis"
+            + (f" ({feel})" if feel else "") + ". Speaker 1 speaks Modern Standard Arabic and says exactly: «" + clean_text(text)
+            + "» No music, no sound effects.")
+
+
+def _fal_take(fal_key, voice_path, perf_path, prompt):
+    """One Seed call. Returns (audio bytes, None) or (None, "refused" | "error: ...")."""
+    try:
+        import fal_client
+        client = fal_client.SyncClient(key=fal_key)
+        urls = [client.upload_file(str(voice_path)), client.upload_file(str(perf_path))]
+        handle = client.submit(MODEL, arguments={"prompt": prompt, "audio_urls": urls, "output_format": "wav"})
+        t0 = time.time()
+        while True:
+            status = handle.status()
+            if isinstance(status, fal_client.Completed):
+                if getattr(status, "error", None):
+                    raise RuntimeError(str(status.error))
+                break
+            if time.time() - t0 > CALL_TIMEOUT_SEC:
+                raise RuntimeError("timed out")
+            time.sleep(1.5)
+        res = handle.get()
+        url = ((res or {}).get("audio") or {}).get("url")
+        if not url:
+            raise RuntimeError("no audio in the answer")
+        with urllib.request.urlopen(url, timeout=60) as r:
+            return r.read(), None
+    except Exception as ex:
+        msg = str(ex)
+        if "content_policy" in msg or "content checker" in msg or "partner_validation" in msg:
+            return None, "refused"
+        return None, "error: " + msg[:160]
+
+
+def _gemini_check(job_id, audio_path, text, gemini_key):
+    """Does the take say every word right? (True, "") / (False, problem). An unclear answer counts as a failed check."""
+    try:
+        import base64
+        import gemini_service
+        from app_state import record_gemini
+        small = Path(str(audio_path) + ".check.mp3")
+        _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-b:a", "48k", str(small)])
+        aud = base64.b64encode(small.read_bytes()).decode("ascii")
+        try:
+            small.unlink()
+        except Exception:
+            pass
+        prompt = ("You check an Arabic dub line. The script (Modern Standard Arabic) is: «" + clean_text(text) + "». Listen to the "
+                  "audio. ok is false only when a word of the script is missing, an extra word is spoken, or a word is clearly "
+                  "mispronounced (wrong letters, or a wrong vowel that changes the word). Small differences in the stop form of the last "
+                  "word, accent or speed are fine. Return JSON only: {\"ok\": true, \"problem\": \"\"}")
+        payload = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mpeg", "data": aud}}, {"text": prompt}]}],
+                   "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 1024,
+                                        "thinkingConfig": {"thinkingLevel": "low"}}}
+        data, _err = gemini_service.call_gemini(gemini_key, payload, timeout=60)
+        record_gemini(job_id, data)
+        if data is None:
+            return False, "the word check could not run"
+        ans = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", gemini_service._answer_text(data).strip()))
+        if ans.get("ok") is True:
+            return True, ""
+        return False, str(ans.get("problem") or "words")[:120]
+    except Exception as ex:
+        return False, f"the word check failed ({type(ex).__name__})"
+
+
+def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, feeling="", call=None, check=None):
+    """A checked take of one line. Returns {"ok": bool, "status": "ok"|"refused"|"words"|"error"|"skipped", "detail", "seconds",
+    "usd", "path"}. call/check replace the provider calls (tests). The caller adds "usd" to the job's cost (resource_meter)."""
+    call = call or _fal_take
+    check = check or _gemini_check
+    out = {"ok": False, "status": "skipped", "detail": "", "seconds": 0.0, "usd": 0.0, "path": None}
+    if not (clean_text(text) and voice_path and perf_path and ready(fal_key, gemini_key)):
+        out["detail"] = "no text, sample or key"
+        return out
+    prompt = prompt_for(text, feeling)
+    for attempt in range(TRIES):
+        audio, err = call(fal_key, voice_path, perf_path, prompt)
+        if audio is None:
+            out.update(status="refused" if err == "refused" else "error", detail=str(err or "")[:160])
+            if err == "refused":
+                break               # the same voice sample is refused again: no second try
+            continue
+        Path(out_path).write_bytes(audio)
+        secs = _dur(out_path)
+        out["seconds"] += secs
+        out["usd"] += secs / 60.0 * USD_PER_MIN
+        good, problem = check(job_id, out_path, text, gemini_key)
+        if good:
+            out.update(ok=True, status="ok", detail=f"take {attempt + 1}", path=str(out_path))
+            break
+        out.update(status="words", detail=problem)
+    if not out["ok"]:
+        try:
+            Path(out_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+    return out
+
+
+def pool(workers=None):
+    return ThreadPoolExecutor(max_workers=workers or settings()["workers"], thread_name_prefix="seed_acting")

@@ -189,6 +189,8 @@ def edit(parent, incoming):
             row['manual_time'] = bool(change['manual_time'])
         if change.get('emotion_set') is True:
             row['emotion_set'] = True
+        if isinstance(change.get('acting_seed'), bool):     # "Improve the acting" (1.111.0): this line gets the film-like acting
+            row['acting_seed'] = change['acting_seed']
     current.sort(key=lambda r: r['start'])
     ld._refresh_picture_speakers(parent, current)
     parent['correction_draft'] = current
@@ -276,12 +278,22 @@ def quote(parent, selected):
     else:
         music = {'max_credits': 0, 'repairs': 0, 'kept': True}
     voice, clones = math.ceil(chars / cpc), len(need_clones) * max(0, int(pricing.get('clone_credits', 5)))
+    # film-like acting (1.111.0): the lines marked with "Improve the acting", and every selected line while the admin switch is on;
+    # it needs the original voices (the attached original or the project's own media) to hear how each line was acted
+    import seed_acting
+    acting_ids = []
+    listen = listening_source(parent)
+    if seed_acting.ready(ld.FAL_API_KEY, ld.GEMINI_API_KEY) and listen is not None and (ld._wd(listen) / 'vocals_mono.wav').exists():
+        everyone = seed_acting.enabled(ld.FAL_API_KEY, ld.GEMINI_API_KEY)
+        acting_ids = [r['segment_id'] for r in subset if everyone or r.get('acting_seed')]
+    acting = seed_acting.line_price(len(acting_ids))
     merge = max(1, int(pricing.get('merge_credits', 1))) if subset and not removal_file.exists() else 0
     payload = {'rows': subset, 'speaker_ids': speaker_ids, 'need_clones': need_clones, 'chars': chars,
-               'voice': voice, 'clones': clones, 'merge': merge, 'cpc': cpc,
+               'voice': voice, 'clones': clones, 'merge': merge, 'cpc': cpc, 'acting': acting, 'acting_ids': acting_ids,
+               'acting_per_line': seed_acting.settings()['per_line'],
                'music': music, 'speech_removals': removals, 'background_base': speech_removal.asset_signature(base),
                'cached_background': cached.name if cached is not None else '',
-               'due': voice + clones + merge, 'max_total': voice + clones + merge + music['max_credits']}
+               'due': voice + clones + merge + acting, 'max_total': voice + clones + merge + acting + music['max_credits']}
     payload['token'] = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return payload
 
@@ -339,6 +351,65 @@ def start(parent, selected, token):
                 pass
             raise
         return job
+
+
+def _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, start):
+    """The film-like acting of one corrected line (seed_acting): the checked take replaces the Inworld take when it fits the same
+    room at the allowed speed. The result is kept in job['acting'] (segment -> "seed" or why not). Never raises."""
+    import seed_acting
+    sid = row['segment_id']
+    done = job.setdefault('acting', {})
+    try:
+        listen = listening_source(parent)
+        adir = work / 'acting'; adir.mkdir(parents=True, exist_ok=True)
+        sample = seed_acting.voice_sample(lambda t: ld._tts_with_retry(voice, t, 'auto', 99.0, parent.get('delivery_mode'))[0],
+                                          adir / f"voice_{row['speaker_id']}.mp3")
+        perf = seed_acting.original_clip(ld._wd(listen) / 'vocals_mono.wav', row['start'], row['end'], adir / f'orig_{sid}.mp3') if listen else None
+        if not sample or not perf:
+            done[sid] = 'no sample'
+            return meta
+        ld._mark(job, 'speak', job.get('percent') or 10, 'Acting the line like the original…')
+        res = seed_acting.take(job['id'], row['arabic_text'], sample, perf, adir / f'take_{sid}.wav', ld.FAL_API_KEY, ld.GEMINI_API_KEY,
+                               str(row.get('emotion') or ''))
+        try:
+            import resource_meter
+            resource_meter.add_api_usd(float(res.get('usd') or 0))
+        except Exception:
+            pass
+        if not res.get('ok'):
+            done[sid] = f"{res.get('status')}: {res.get('detail') or ''}"[:120]
+            return meta
+        out = fit / f'{sid}.acting.wav'
+        m2 = ld._fit_line(Path(res['path']), out, slot, room, ref, start)
+        Path(res['path']).unlink(missing_ok=True)
+        if m2['dur'] > room + 0.02 or m2['tempo'] > ld.TEMPO_MAX + 0.02:
+            out.unlink(missing_ok=True)
+            done[sid] = f"too long ({m2['raw']:.1f}s for {room:.1f}s)"
+            return meta
+        os.replace(out, fit / f'{sid}.wav')
+        m2['engine'] = 'seed'
+        done[sid] = 'seed'
+        return m2
+    except Exception as ex:
+        done[sid] = f'not used ({type(ex).__name__})'
+        return meta
+
+
+def _acting_settle(job, plan):
+    """Gives back the film-like acting of the lines that kept their Inworld take. Once."""
+    reserve = int(plan.get('acting') or 0)
+    if not reserve or job.get('acting_settled'):
+        return
+    done = job.get('acting') or {}
+    used = min(reserve, sum(1 for s in plan.get('acting_ids') or [] if done.get(s) == 'seed') * max(0, int(plan.get('acting_per_line') or 1)))
+    back = reserve - used
+    if back > 0 and not ld._refund(job, job['uid'], back, 'dub', 'acting_unused'):
+        ld._ev(job, 'acting_done', 'failed', f'{back} credits not yet confirmed')
+        return
+    job['acting_settled'] = True
+    ld._ev(job, 'acting_done', 'ok', f"{used // max(1, int(plan.get('acting_per_line') or 1))} line(s) acted like the original"
+           + (f'; {back} credits back' if back > 0 else ''), back or None)
+    ld._save(job)
 
 
 def run(job):
@@ -400,6 +471,8 @@ def run(job):
             room = max(slot, (_later[0] - 0.05 - row['start']) if _later else total - row['start'])
             ref = ld._wd(source) / 'vocals_mono.wav' if source else refs / f'{row["speaker_id"]}.wav'
             meta = ld._fit_line(raw, fit / f'{sid}.wav', slot, room, ref, row['start'] if source else 0)
+            if sid in (plan.get('acting_ids') or []):
+                meta = _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, row['start'] if source else 0)
             # the original line is measured the same way as the corrected line (the speech level, see ld._speech_levels), so the two compare
             original = None
             if source:
@@ -424,6 +497,7 @@ def run(job):
             meta.update(seg=sid, start=row['start'], allowed=allowed, trim=meta['dur'] > allowed + 0.02)
             checkpoint[sid] = meta; ld._save(job)
             raw.unlink(missing_ok=True)
+        _acting_settle(job, plan)
         ld._mark(job, 'mix', 72, 'Placing the corrected lines on the timeline…'); ld._save(job)
         pieces = []
         # Silence is the base of every chunk; only selected voice clips are placed on it.

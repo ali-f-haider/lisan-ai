@@ -539,6 +539,73 @@ def _meter_stage_generate(job_id):
     return "voices" if p < 90 else "mix"
 
 
+def _acting_synth(engine, voice_id, req):
+    """Lisan's own voice of a speaker, for the film-like acting's voice sample (seed_acting.voice_sample)."""
+    def synth(text):
+        global eleven_client
+        if engine == "inworld":
+            return inworld_service.synthesize(voice_id, text, req.inworld_api_key.strip(), language="ar")
+        if eleven_client is None:
+            eleven_client = ElevenLabs(api_key=req.elevenlabs_api_key.strip())
+        response = eleven_client.text_to_speech.convert(text=text, voice_id=voice_id, model_id=TTS_MODEL_ID, language_code="ar")
+        return response if isinstance(response, bytes) else b"".join(c for c in response if c)
+    return synth
+
+
+def _acting_files(job_id, voice_id, sid):
+    import hashlib
+    v = hashlib.sha1(str(voice_id).encode("utf-8")).hexdigest()[:10]
+    return (OUTPUT_DIR / f"{job_id}_acting_voice_{v}.mp3", OUTPUT_DIR / f"{job_id}_acting_orig_{sid}.mp3",
+            OUTPUT_DIR / f"{job_id}_acting_take_{sid}.wav")
+
+
+def _acting_take(req, seg, voice_id, engine, source):
+    """One checked film-like take of a short-dub line (seed_acting.take). Returns the result dict. Never raises."""
+    import seed_acting
+    from config import FAL_API_KEY, GEMINI_API_KEY
+    try:
+        vpath, opath, tpath = _acting_files(req.job_id, voice_id, seg.segment_id)
+        sample = seed_acting.voice_sample(_acting_synth(engine, voice_id, req), vpath)
+        perf = seed_acting.original_clip(source, seg.start, seg.end, opath) if source is not None else None
+        if not sample or not perf:
+            return {"ok": False, "status": "skipped", "detail": "no sample", "usd": 0.0}
+        return seed_acting.take(req.job_id, seg.arabic_text, sample, perf, tpath, FAL_API_KEY, GEMINI_API_KEY, str(seg.emotion or ""))
+    except Exception as ex:
+        return {"ok": False, "status": "error", "detail": type(ex).__name__, "usd": 0.0}
+
+
+def _acting_use(res, raw_path, target_duration, max_tempo):
+    """Puts a good take in place of the line's first take (raw_path) when it fits the line's time at the allowed speed as well as
+    the first take does. Returns "seed" or why the first take stays."""
+    try:
+        if not res.get("ok"):
+            return f"{res.get('status')}: {res.get('detail') or ''}"[:100]
+        take_ = Path(res["path"])
+        new = get_media_duration(take_)
+        old = get_media_duration(raw_path)
+        if new <= 0:
+            return "empty take"
+        if new / max(target_duration, 0.1) > max_tempo + 0.02 and new > old + 0.05:
+            return "too long"
+        run_ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(take_), "-ac", "1", "-ar", "44100", "-b:a", "192k", str(raw_path)])
+        return "seed"
+    except Exception as ex:
+        return f"not used ({type(ex).__name__})"
+    finally:
+        try:
+            Path(res.get("path") or "").unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _tempo_limits(mode):
+    if mode == "excellent":
+        return 0.95, 1.10
+    if mode == "good":
+        return 0.85, 1.25
+    return 0.75, 1.35
+
+
 @_metered("shortdub_generate", lambda req, *a, **k: getattr(req, "job_id", ""), stage_of=_meter_stage_generate)
 def generate_worker(req):
     from arabic_waqf import pausal as _pausal, gap_after as _gap_after      # only the copy sent to the voice gets the stop form; the stored text is never changed
@@ -564,6 +631,23 @@ def generate_worker(req):
         # Only this job's previous takes may be removed. Other jobs and old
         # unscoped files are never used as a fallback.
         clear_line_audio(OUTPUT_DIR, req.job_id)
+        # Film-like acting (1.111.0): every line gets a checked take in the background while the voices are made (req.acting is
+        # set by the server from the admin switch and the confirmed price).
+        acting_futs, acting_pool, acting_state = {}, None, {}
+        if getattr(req, "acting", False) and req.tts_provider != "gemini" and src_for_loudness is not None:
+            try:
+                import seed_acting
+                acting_pool = seed_acting.pool()
+                for seg in sorted_segments:
+                    if not seg.arabic_text.strip():
+                        continue
+                    vid = req.speaker_voices.get(seg.speaker, "").strip() or req.default_voice_id.strip()
+                    eng = (req.speaker_voice_engines.get(seg.speaker) if req.speaker_voices.get(seg.speaker, "").strip()
+                           else req.default_voice_engine) or "elevenlabs"
+                    if vid:
+                        acting_futs[seg.segment_id] = acting_pool.submit(_acting_take, req, seg, vid, eng, src_for_loudness)
+            except Exception as ex:
+                print(f"[generate] film-like acting not started: {type(ex).__name__}: {ex}")
         for i, seg in enumerate(sorted_segments):
             if not seg.arabic_text.strip():
                 continue
@@ -624,6 +708,16 @@ def generate_worker(req):
                     raw_filename = line_audio_path(OUTPUT_DIR, req.job_id, seg.segment_id, "raw", ".mp3").name
             raw_path = OUTPUT_DIR / raw_filename
             raw_path.write_bytes(audio_bytes)
+            if seg.segment_id in acting_futs:
+                jobs_progress[_pk]["stage_text"] = "Acting the lines like the original..."
+                try:
+                    import seed_acting
+                    res_ = acting_futs.pop(seg.segment_id).result(timeout=2 * seed_acting.CALL_TIMEOUT_SEC + 120)
+                except Exception as ex:
+                    res_ = {"ok": False, "status": "error", "detail": type(ex).__name__, "usd": 0.0}
+                bucket["acting_usd"] = float(bucket.get("acting_usd", 0) or 0) + float(res_.get("usd") or 0)
+                acting_state[seg.segment_id] = _acting_use(res_, raw_path, target_duration,
+                                                           _tempo_limits(getattr(seg, "tempo_mode", "") or req.tempo_mode)[1])
             actual_duration = get_media_duration(raw_path)
             if actual_duration <= 0:
                 actual_duration = target_duration
@@ -685,6 +779,8 @@ def generate_worker(req):
                                     "end": seg.end, "speaker": seg.speaker, "duration": stretched_duration,
                                     "tempo_warning": needs_warning})
             jobs_progress[_pk]["percent"] = int(((i + 1) / total_segments) * 90)
+        if acting_pool is not None:
+            acting_pool.shutdown(wait=False, cancel_futures=True)
         if not generated_files:
             raise UserError("None of your lines has Arabic text yet. Translate them (or type the Arabic) first.")
         _level_lines_meta(req.job_id, lines_meta)
@@ -749,6 +845,7 @@ def generate_worker(req):
         _room = _apply_room(req.job_id, output_file, adjusted_files, sorted_segments)
         warning_count = sum(1 for f in adjusted_files if f.get("tempo_warning"))
         result = {"status": "success", "output_folder": str(OUTPUT_DIR), "final_file": str(output_file),
+                  "acting_used": sum(1 for v in acting_state.values() if v == "seed"), "acting_tried": len(acting_state),
                   "segments_generated": len(adjusted_files), "tempo_warnings": warning_count,
                   "duration_cuts": cut_count, "final_duration": round(final_duration, 2),
                   # Legacy field name (predates Inworld) -- now the combined
@@ -916,6 +1013,12 @@ def regenerate_line(req):
             audio_bytes = response if isinstance(response, bytes) else b"".join(c for c in response if c)
         raw_path = line_audio_path(OUTPUT_DIR, req.job_id, seg.segment_id, "raw", ".mp3")
         raw_path.write_bytes(audio_bytes)
+        acting_status = ""
+        if getattr(req, "acting", False):      # film-like acting (1.111.0): the button, or the admin switch
+            src_ = resolve_job_speech(req.job_id)
+            res_ = _acting_take(req, seg, voice_id, engine, src_)
+            bucket["acting_usd"] = float(bucket.get("acting_usd", 0) or 0) + float(res_.get("usd") or 0)
+            acting_status = _acting_use(res_, raw_path, target_duration, _tempo_limits(getattr(seg, "tempo_mode", "") or req.tempo_mode)[1])
         actual = get_media_duration(raw_path)
         if actual <= 0:
             actual = target_duration
@@ -949,7 +1052,7 @@ def regenerate_line(req):
         if line_info and line_info.get("orig_db") is not None and line_info.get("dub_db") is not None:
             USER_GAINS.setdefault(req.job_id, {})[seg.segment_id] = line_info["auto_gain_db"]
         mix = rebuild_final_mix(req.segments, req.total_duration, req.duration_mode, job_id=req.job_id, flags=getattr(req, "overlap_allowed", None), dead_space_flags=getattr(req, "dead_space_allowed", None), offsets=getattr(req, "offsets", None))
-        return {"status": "success",
+        return {"status": "success", "acting": acting_status,
                 "stretched_duration": round(get_media_duration(stretched), 2),
                 "target": round(target_duration, 2),
                 "tempo_warning": warning,

@@ -279,12 +279,70 @@ def _argon_rates(today=None):
     return ARGON_PRICES[-1][1], ARGON_PRICES[-1][2]
 
 
+# 1.110.2: the other Gemini 4 models, per 1M tokens (input incl. audio / output incl. thinking), from the price write-ups of the
+# monthly service check (1 Dec 2026): Carbon like Argon, Neon $3 / $15, Hydrogen $1.50 / $7.50. Before this every model that was not
+# Argon was counted at the Flash price, so switching a check to one of them (config SPEAKER_MODELS / SHORTEN_MODELS) would have
+# undercounted it. Newest price first; matched by the start of the model name the answer reports (modelVersion).
+MODEL_PRICES = (
+    ("gemini-4-argon", ARGON_PRICES),
+    ("gemini-4-carbon", ((_dt.date(2026, 12, 1), 4.0, 20.0), (_dt.date(2000, 1, 1), 2.0, 10.0))),
+    ("gemini-4-neon", ((_dt.date(2000, 1, 1), _env_float("NEON_IN_USD_PER_M", 3.0), _env_float("NEON_OUT_USD_PER_M", 15.0)),)),
+    ("gemini-4-hydrogen", ((_dt.date(2000, 1, 1), _env_float("HYDROGEN_IN_USD_PER_M", 1.5), _env_float("HYDROGEN_OUT_USD_PER_M", 7.5)),)),
+)
+
+
+def is_flash(model):
+    """True for the usual Flash models (gemini-3.8-flash, gemini-3.6-flash, gemini-flash-latest), and when the answer named no model."""
+    name = str(model or "").strip().lower()
+    return not name or "flash" in name
+
+
+def _schedule(model):
+    name = str(model or "").strip().lower()
+    for prefix, sched in MODEL_PRICES:
+        if name.startswith(prefix):
+            return sched
+    return None
+
+
+def model_rates(model, today=None):
+    """(input, output) dollars per 1M tokens for this model on that day. A model we have no price for counts at the highest price we
+    know, so a new model is never undercounted."""
+    if is_flash(model):
+        return flash_rates(today)[:2]
+    sched = _schedule(model)
+    if sched is None:
+        return max((peak_rates(p) for p, _s in MODEL_PRICES), key=lambda r: r[0] + r[1])
+    day = today or _dt.date.today()
+    for start, rin, rout in sched:
+        if day >= start:
+            return rin, rout
+    return sched[-1][1], sched[-1][2]
+
+
+def peak_rates(model, today=None):
+    """The highest (input, output) price of this model from today on: today's or a higher one already announced (the customer's
+    charge for the speaker check uses it, so a price rise never makes us pay more than we charged)."""
+    day = today or _dt.date.today()
+    if is_flash(model):
+        days = [day] + [start for start, _a, _b in FLASH_PRICES if start > day]
+        rates = [flash_rates(d)[:2] for d in days]
+    else:
+        sched = _schedule(model)
+        if sched is None:
+            return model_rates(model, day)
+        rates = [model_rates(model, day)] + [(a, b) for start, a, b in sched if start > day]
+    return max(r[0] for r in rates), max(r[1] for r in rates)
+
+
 def gemini_usd(data):
-    """Price in dollars of one Gemini answer, from its own usageMetadata (prompt, answer and thinking tokens)."""
+    """Price in dollars of one Gemini answer, from its own usageMetadata (prompt, answer and thinking tokens), at the price of the
+    model that answered (model_rates)."""
     try:
-        if str((data or {}).get("modelVersion") or "").startswith("gemini-4-argon"):
+        model = str((data or {}).get("modelVersion") or "")
+        if not is_flash(model):
             u = (data or {}).get("usageMetadata") or {}
-            rin, rout = _argon_rates()
+            rin, rout = model_rates(model)
             return (int(u.get("promptTokenCount", 0) or 0) / 1e6 * rin
                     + (int(u.get("candidatesTokenCount", 0) or 0) + int(u.get("thoughtsTokenCount", 0) or 0)) / 1e6 * rout)
         u = (data or {}).get("usageMetadata") or {}

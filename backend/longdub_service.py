@@ -65,6 +65,7 @@ import speaker_vote_live
 import line_sense
 import image_unit
 import face_unit
+import seed_acting
 import dub_timing
 
 LONG_DIR = DATA_DIR / "longjobs"
@@ -578,10 +579,11 @@ def compute_estimate(duration_sec, cfg, speakers=2, lipsync=False, lip_res=None,
     picture_charge = (max(0, int(cfg.get("picture_flat", 0) or 0)) +
                       int(math.ceil(minutes * max(0.0, float(cfg.get("picture_per_min", 0) or 0))))) if picture_active else 0
     shorten = _shorten_reserve(cfg, duration_sec)
-    total = fee + analysis + flat + speaker_check + speech_check + picture_charge + voice + clones + merge + lip + shorten
+    acting = _acting_estimate(duration_sec)
+    total = fee + analysis + flat + speaker_check + speech_check + picture_charge + voice + clones + merge + lip + shorten + acting
     return {
         "minutes": round(minutes, 2), "fee": fee, "analysis": analysis, "flat": flat, "speaker_check": speaker_check, "speech_check": speech_check, "voice": voice,
-        "shorten": shorten,
+        "shorten": shorten, **({"acting": acting} if acting else {}),
         "clones": clones, "clone_each": clone_each, "merge": merge, "total": total,
         **({"picture": picture_charge} if picture_active else {}),
         "speakers": speakers, "assumed_speakers": speakers,
@@ -1708,7 +1710,8 @@ def _line_sense(job, rows, wd, vocals_all):
             return data, err
         problems = line_sense.ask(rows, audio_b64, GEMINI_API_KEY, call, record=lambda data: app_state.record_gemini(job["id"], data))
         if usage:      # paid from the speaker check's reserve since 1.96.3 (Ali, 8 Nov 2026), settled with it after the genders
-            cheap = not str(usage.get("model") or "").startswith("gemini-4-argon")
+            import resource_meter
+            cheap = resource_meter.is_flash(usage.get("model"))
             t_in, t_out = int(usage.get("tokens_in") or 0), int(usage.get("tokens_out") or 0) + int(usage.get("thinking") or 0)
             _speaker_check_add_usage(job, {"calls": 1, "tokens_in": t_in, "tokens_out": int(usage.get("tokens_out") or 0),
                                            "tokens_thinking": int(usage.get("thinking") or 0),
@@ -2170,10 +2173,11 @@ def _speaker_check_settle(job, usage=None):
             return 0          # nothing measured (saved answers from an older version): the reserve stands
         import datetime as _dt
         import resource_meter
-        rin, rout = (max(a, b) for a, b in zip(resource_meter._argon_rates(), resource_meter._argon_rates(_dt.date(2026, 12, 1))))
-        # what the usual (Flash) model answered (the reading check since 1.96.0) is priced at ITS higher price (from 1 Jan 2027),
-        # the rest at the strongest model's December price
-        fin, fout = (max(a, b) for a, b in zip(resource_meter.flash_rates()[:2], resource_meter.flash_rates(_dt.date(2027, 1, 1))[:2]))
+        # what the usual (Flash) model answered (the reading check since 1.96.0) is priced at ITS highest announced price, the rest
+        # at the highest announced price of the model the speaker checks use (config.SPEAKER_MODELS; Argon by default; 1.110.2)
+        import config as _config
+        rin, rout = resource_meter.peak_rates((list(getattr(_config, "SPEAKER_MODELS", None) or []) or ["gemini-4-argon"])[0])
+        fin, fout = resource_meter.peak_rates("flash")
         c_in, c_out = int(u.get("cheap_in") or 0), int(u.get("cheap_out") or 0)
         a_in = max(0, int(u["tokens_in"]) - c_in)
         a_out = max(0, int(u["tokens_out"]) + int(u["tokens_thinking"]) - c_out)
@@ -5198,13 +5202,16 @@ def dub_price(job, cfg=None):
     clones = clone_each * len(used)
     merge = max(1, int(cfg.get("merge_credits", 1)))
     shorten = _shorten_reserve(cfg, job.get("duration") or 0) if lines else 0
-    due = voice + clones + merge + shorten
+    acting = seed_acting.line_price(lines) if seed_acting.enabled(FAL_API_KEY, GEMINI_API_KEY) else 0     # film-like acting (1.111.0)
+    due = voice + clones + merge + shorten + acting
     lip = lipsync_price(job, [r for r in rows if (r.get("arabic_text") or "").strip()], cfg)
     if lip:
         due += lip["credits"]
     already = int(job["paid"].get("fee", 0)) + int(job["paid"].get("analysis", 0))
     dur = float(job.get("duration") or 0)
     d = _speed_factor("dubbing") * dur + DUB_BASE_SEC
+    if acting:      # each take takes about 40 s (made, then checked word by word), a few at the same time (measured 1 Dec 2026)
+        d += lines * 45.0 / max(1, seed_acting.settings()["workers"])
     lo = max(1, int(d * 0.7 / 60))
     hi = max(lo + 1, int(math.ceil(d * 1.6 / 60)))
     if lip:
@@ -5212,7 +5219,7 @@ def dub_price(job, cfg=None):
         hi += lip["time_max"]
     return {
         "lines": lines, "chars": chars, "voice": voice, "clones": clones, "clone_each": clone_each,
-        "merge": merge, "shorten": shorten, "due": due, "already_paid": already, "total": already + due,
+        "merge": merge, "shorten": shorten, "acting": acting, "due": due, "already_paid": already, "total": already + due,
         "lines_without_arabic": without, "chars_per_credit": cpc,
         "speakers_used": [{"id": k, "name": names.get(k, "?"), "lines": v} for k, v in used.items()],
         "time_min": lo, "time_max": hi,
@@ -5320,6 +5327,7 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
         job["music_expected_repairs"] = mq.get('repairs', 0)
         job["dub_plan"] = {"chars": price["chars"], "cpc": price["chars_per_credit"], "clone_each": price["clone_each"],
                            "merge": price["merge"], "lines": price["lines"], "shorten": int(price.get("shorten") or 0),
+                           "acting": int(price.get("acting") or 0), "acting_per_line": seed_acting.settings()["per_line"],
                            "speakers": [s["id"] for s in price["speakers_used"]], "confirmed_at": _now()}
         if lip_plan is not None:
             job["dub_plan"]["lipsync"] = lip_plan
@@ -5334,6 +5342,7 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
     _save(job)
     _ev(job, "dub_confirmed", "ok",
         f"due={price['due']} (voice {price['voice']}, clones {price['clones']}, merge {price['merge']}"
+        + (f", film-like acting {price['acting']}" if price.get("acting") else "")
         + (f", lip-sync {lip_plan['credits']} for {len(lip_plan['clips'])} clips / {lip_plan['seconds']}s at {lip_plan['per_sec']:g}/s" if lip_plan else "")
         + f") chars={price['chars']} lines={price['lines']} speakers={len(price['speakers_used'])}"
         + (f" delivery={job['delivery_mode']}" if job.get("delivery_mode") else ""), price["due"])
@@ -6046,6 +6055,121 @@ def _shorten_reserve(cfg, duration_sec):
     return int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * rate)) if rate else 0
 
 
+ACTING_EST_LINES_PER_MIN = 12      # lines per minute assumed in the first estimate (The Switch: 26 lines in 2:15)
+ACTING_WAIT_SEC = 2 * seed_acting.CALL_TIMEOUT_SEC + 120
+
+
+def _acting_estimate(duration_sec):
+    """Credits for the film-like acting in the first estimate (before the lines exist): about 12 lines a minute."""
+    if not seed_acting.enabled(FAL_API_KEY, GEMINI_API_KEY):
+        return 0
+    return seed_acting.line_price(int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * ACTING_EST_LINES_PER_MIN)))
+
+
+def _start_acting(job, dub, rows, voice_for, loud_ref, d):
+    """Film-like acting (1.111.0, seed_acting): one take per line, made in the background while the voices are made.
+    Returns ({segment: future}, pool) -- ({}, None) when it is off for this job. Never raises."""
+    plan = job.get("dub_plan") or {}
+    acting = dub.setdefault("acting", {})          # segment -> "seed" or why the Inworld take was kept
+    if not int(plan.get("acting") or 0) or not seed_acting.ready(FAL_API_KEY, GEMINI_API_KEY) or not Path(loud_ref).exists():
+        return {}, None
+    futs, work = {}, None
+    try:
+        work = d / "acting"
+        work.mkdir(parents=True, exist_ok=True)
+        tp = seed_acting.pool()
+        samples = {}
+        for r in rows:
+            sid = r["segment_id"]
+            if sid in dub["lines"] or sid in dub["failed"] or sid in acting or not (r.get("arabic_text") or "").strip():
+                continue
+            spid = r.get("speaker_id")
+            if spid not in samples:
+                samples[spid] = seed_acting.voice_sample(
+                    lambda t, v=voice_for(spid): _tts_with_retry(v, t, "auto", 99.0, job.get("delivery_mode"))[0], work / f"voice_{spid}.mp3")
+            perf = seed_acting.original_clip(loud_ref, r["start"], r["end"], work / f"orig_{sid}.mp3")
+            if not samples[spid] or not perf:
+                acting[sid] = "no sample"
+                continue
+            futs[sid] = tp.submit(seed_acting.take, job["id"], r["arabic_text"], samples[spid], perf, work / f"take_{sid}.wav",
+                                  FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""))
+        _ev(job, "acting_started", "info", f"{len(futs)} line(s) sent for the film-like acting, {len(samples)} voice sample(s)")
+        return futs, tp
+    except Exception as ex:
+        print(f"[longdub] film-like acting not started: {type(ex).__name__}: {ex}")
+        return futs, None
+
+
+def _use_acting(job, dub, sid, fut, meta, slot, room, cap, loud_ref, d, start):
+    """The checked Seed take of one line replaces its Inworld take when it fits the same room at the allowed speed; otherwise
+    the Inworld take stays. Returns the metadata of the take that is used. Never raises."""
+    acting = dub.setdefault("acting", {})
+    try:
+        res = fut.result(timeout=ACTING_WAIT_SEC)
+    except Exception as ex:
+        acting[sid] = f"no take ({type(ex).__name__})"
+        return meta
+    try:
+        import resource_meter
+        resource_meter.add_api_usd(float(res.get("usd") or 0))
+    except Exception:
+        pass
+    if not res.get("ok"):
+        acting[sid] = f"{res.get('status')}: {res.get('detail') or ''}"[:120]
+        return meta
+    try:
+        out = d / "fit" / f"{sid}.acting.wav"
+        m2 = _fit_line(Path(res["path"]), out, slot, room, loud_ref, start)
+        if m2["dur"] > room + 0.02 or m2["tempo"] > cap + 0.02:
+            acting[sid] = f"too long ({m2['raw']:.1f}s for {room:.1f}s)"
+            out.unlink(missing_ok=True)
+            return meta
+        os.replace(out, d / "fit" / f"{sid}.wav")
+        m2["voice_text"] = meta.get("voice_text")
+        m2["engine"] = "seed"
+        acting[sid] = "seed"
+        return m2
+    except Exception as ex:
+        acting[sid] = f"not used ({type(ex).__name__})"
+        return meta
+    finally:
+        try:
+            Path(res.get("path") or "").unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _acting_refund(job, uid, dub):
+    """Gives back the film-like acting of every line that kept its Inworld take (refused, failed word check, too long, or
+    shortened later). Once."""
+    plan = job.get("dub_plan") or {}
+    reserve = int(plan.get("acting") or 0)
+    if not reserve or dub.get("acting_settled"):
+        return
+    per = max(0, int(plan.get("acting_per_line") or 1))
+    later = set((dub.get("nocut") or {}).get("rephrased") or []) | set(dub.get("rephrased") or {})
+    acted = [s for s, v in (dub.get("acting") or {}).items() if v == "seed" and s not in later and s in dub.get("lines", {})]
+    used = min(reserve, len(acted) * per)
+    back = reserve - used
+    reasons = {}
+    for s, v in (dub.get("acting") or {}).items():
+        if v != "seed":
+            k = str(v).split(":")[0].split(" (")[0]
+            reasons[k] = reasons.get(k, 0) + 1
+    why = ", ".join(f"{k} {n}" for k, n in sorted(reasons.items()))
+    if back <= 0:
+        dub["acting_settled"] = True
+        _ev(job, "acting_done", "ok", f"{len(acted)} line(s) acted like the original; the whole reserve of {reserve} credits was used")
+        return
+    if _remaining(job, "dub") >= back and _refund(job, uid, back, "dub", "acting_unused"):
+        dub["acting_settled"] = True
+        dub["acting_refund"] = back
+        _ev(job, "acting_done", "ok", f"{len(acted)} line(s) acted like the original ({used} credits); {back} of {reserve} credits back"
+            + (f"; kept the standard voice: {why}" if why else ""), back)
+    else:
+        _ev(job, "acting_done", "failed", f"{back} credits not yet confirmed; retried on the next run")
+
+
 def _shorten_refund(job, uid, dub):
     """Gives back the part of the shortening reserve that was not used (1 credit per line we tried to shorten). Once."""
     plan = job.get("dub_plan") or {}
@@ -6486,6 +6610,7 @@ def _run_dubbing(job):
             loud_ref = wd / "audio.wav"
         n = len(rows)
         paces_ = _row_paces(rows, **({"source_language": languages.get(job.get("source_language")).code} if languages.get(job.get("source_language")).code != "en" else {}))          # how fast each speaker really speaks (measured): a slow one is not fast-forwarded
+        acting_futs, acting_pool = _start_acting(job, dub, rows, voice_for, loud_ref, d)      # film-like acting (1.111.0), in the background
         for i, r in enumerate(rows):
             sid = r["segment_id"]
             if sid in dub["lines"] or sid in dub["failed"]:
@@ -6520,6 +6645,14 @@ def _run_dubbing(job):
                 _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Shortening a line to fit (line {i + 1} of {n})...")
                 meta, new_text = _rephrase_to_fit(job, r, tag, meta, slot, room, voice_for(r["speaker_id"]), loud_ref, d, cap=cap_, gap=gap_, rows_all=rows)
                 meta["pace"] = pace_
+            if sid in acting_futs:
+                if new_text is None:
+                    _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Acting the line like the original (line {i + 1} of {n})...")
+                    meta = _use_acting(job, dub, sid, acting_futs.pop(sid), meta, slot, room, cap_, loud_ref, d, float(r["start"]))
+                    meta["pace"] = pace_
+                else:
+                    acting_futs.pop(sid).cancel()
+                    dub.setdefault("acting", {})[sid] = "line shortened"
             meta.update({"start": float(r["start"]), "seg": sid, "chars": len(text) if new_text is None else len(f"{tag}{new_text}")})
             if new_text is not None:
                 fits = meta["dur"] <= room + 0.02
@@ -6536,6 +6669,10 @@ def _run_dubbing(job):
             if len(dub["lines"]) % 10 == 0:
                 _save(job)
             time.sleep(0.15)
+        if acting_pool is not None:
+            for f_ in acting_futs.values():
+                f_.cancel()
+            acting_pool.shutdown(wait=False, cancel_futures=True)
         _save(job)
         failed = list(dub["failed"])
         if n and len(failed) / float(n) > MAX_FAILED_LINE_SHARE:
@@ -6584,6 +6721,7 @@ def _run_dubbing(job):
                     _ev(job, "rephrase_refund", "failed", "the refund was not confirmed and will be retried")
             _save(job)
         _shorten_refund(job, uid, dub)
+        _acting_refund(job, uid, dub)
         _save(job)
         if failed:
             # Pro-rata refund for the characters of lines that were not generated.

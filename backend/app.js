@@ -2543,7 +2543,7 @@ async function generateAudio() {
         if (!started) { button.disabled = false; document.getElementById("genProgress").classList.add("hidden"); }
     }
 }
-async function regenerateLine(i, btn) {
+async function regenerateLine(i, btn, betterActing) {
     if (btn.disabled) return;
     const seg = segmentsData[i];
     if (!(seg.arabic_text || "").trim()) { notify("error", "This line has no Arabic text yet."); return; }
@@ -2555,7 +2555,7 @@ async function regenerateLine(i, btn) {
         payload = JSON.parse(JSON.stringify({
             job_id: currentJobId || "", segment: Object.assign({}, seg, { waqf: shortWaqfMode(seg.waqf) }),
             segments: segmentsData.map(s => Object.assign({}, s, { waqf: shortWaqfMode(s.waqf) })),
-            voice_id: voice_id, tempo_mode: seg.tempo_mode || "excellent",
+            voice_id: voice_id, tempo_mode: seg.tempo_mode || "excellent", better_acting: !!betterActing,
             duration_mode: document.getElementById("durationMode").value, total_duration: totalDuration,
             ...currentMixSettings()
         }));
@@ -2582,6 +2582,9 @@ async function regenerateLine(i, btn) {
         }
         finishShortRegeneration(payload);
         const cr = data.credits_charged;
+        // film-like acting (1.111.0): say whether the line was acted like the original or kept its voice
+        if (data.acting === "seed") notify("success", subsText("Line " + (i + 1) + " was acted again like the original actor, in the same voice.", "أُعيد أداء السطر " + (i + 1) + " كما أدّاه الممثل الأصلي، بالصوت نفسه."));
+        else if (betterActing || data.acting) notify("info", subsText("Line " + (i + 1) + " kept its current voice: the new acting was not exact enough (a word was missing or mispronounced, or it did not fit the time).", "احتفظ السطر " + (i + 1) + " بصوته الحالي: الأداء الجديد لم يكن دقيقاً بما يكفي (كلمة ناقصة أو نطق خاطئ، أو لم يناسب الوقت)."));
         if (typeof refreshCredits === "function") refreshCredits();
         notify("success", window.currentLang === "ar"
             ? `تمت إعادة توليد السطر ${i + 1}. التكلفة: ${cr} رصيد. تم تحديث الصوت النهائي؛ استمع إليه في الخطوة 6 عند ${seg.start} ثانية.` + (data.tempo_warning ? " ⚠️ تمت زيادة سرعة هذا السطر ضمن الحد المسموح." : "")
@@ -2621,7 +2624,7 @@ async function regenerateLine(i, btn) {
         notify("error", e.message);
     } finally {
         if (busyKey && window._shortRegenerationBusy) delete window._shortRegenerationBusy[busyKey];
-        btn.disabled = false; btn.textContent = "🔄";
+        btn.disabled = false; btn.textContent = betterActing ? "🎭" : "🔄";
     }
 }
 
@@ -3331,10 +3334,14 @@ function createRow(seg, i) {
     var aCell = mk("td");
     var pb = mk("button"); pb.className = "action-btn green"; pb.textContent = "▶"; pb.title = "Play original audio"; pb.onclick = function() { previewRow(i, pb); };
     var rb = mk("button"); rb.className = "action-btn orange"; rb.textContent = "🔄"; rb.title = "Re-speak this line only"; rb.onclick = function() { regenerateLine(i, rb); };
+    // "Improve the acting" (1.111.0): the line is spoken again like the original actor, in the same voice, checked word by word
+    var ab = mk("button"); ab.className = "action-btn"; ab.textContent = "🎭"; ab.setAttribute("data-i18n", "none");
+    ab.title = subsText("Improve the acting: speak this line again like the original actor, in the same voice (checked word by word)", "حسّن الأداء التمثيلي: يُنطق هذا السطر من جديد كما أدّاه الممثل الأصلي، بالصوت نفسه (مع مراجعة الكلمات)");
+    ab.onclick = function() { regenerateLine(i, ab, true); };
     var ib = mk("button"); ib.className = "action-btn"; ib.textContent = "Insert"; ib.onclick = function() { insertSegmentAfter(i); };
     var db = mk("button"); db.className = "action-btn red"; db.textContent = "Delete"; db.onclick = function() { deleteSegment(i); };
     var lb = mk("button"); lb.className = "action-btn"; lb.textContent = seg.locked ? "🔒" : "🔓"; lb.title = seg.locked ? "Locked" : "Lock this line"; lb.onclick = function() { toggleLock(i); };
-    aCell.appendChild(pb); aCell.appendChild(rb); aCell.appendChild(ib); aCell.appendChild(db); aCell.appendChild(lb);
+    aCell.appendChild(pb); aCell.appendChild(rb); aCell.appendChild(ab); aCell.appendChild(ib); aCell.appendChild(db); aCell.appendChild(lb);
     if (window.LisanSpeechRemoval) LisanSpeechRemoval.button(aCell, function () { openShortSpeechRemoval(seg, i); }, typeof currentLang === "string" ? currentLang : "en", "action-btn");
     // No manual "Split" button here -- detected pauses are split
     // automatically right after transcription (see autoSplitAllPauses),

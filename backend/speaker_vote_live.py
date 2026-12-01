@@ -212,7 +212,8 @@ def _one_voter(kind, job_id, rows, audio_b64, api_key, ask, usage, source_langua
         usage["tokens_in"] += int(u.get("promptTokenCount", 0) or 0)
         usage["tokens_out"] += int(u.get("candidatesTokenCount", 0) or 0)
         usage["tokens_thinking"] += int(u.get("thoughtsTokenCount", 0) or 0)
-        if not str((data or {}).get("modelVersion") or "").startswith("gemini-4-argon"):
+        import resource_meter
+        if resource_meter.is_flash((data or {}).get("modelVersion")):
             # answered by a usual (Flash) model: kept apart so the customer's charge uses that model's price (1.96.2)
             usage["cheap_in"] = int(usage.get("cheap_in") or 0) + int(u.get("promptTokenCount", 0) or 0)
             usage["cheap_out"] = int(usage.get("cheap_out") or 0) + int(u.get("candidatesTokenCount", 0) or 0) + int(u.get("thoughtsTokenCount", 0) or 0)

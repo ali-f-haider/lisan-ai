@@ -44,6 +44,8 @@ class GenerateRequest(BaseModel):
     duration_mode: str = "exact"
     total_duration: float = 0.0
     cloned_voice_ids: List[str] = []
+    # Film-like acting (1.111.0): set by the server only (from the admin switch and the confirmed price), never by the page.
+    acting: bool = False
 
 class VoicesRequest(BaseModel):
     api_key: str
@@ -85,6 +87,9 @@ class RegenerateLineRequest(BaseModel):
     segments: List[Segment] = []
     elevenlabs_api_key: str
     voice_id: str = ""
+    # "Improve the acting" on one line (1.111.0): asked by the page; acting is decided by the server from it and the price.
+    better_acting: bool = False
+    acting: bool = False
     tempo_mode: str = "excellent"
     duration_mode: str = "exact"
     total_duration: float = 0.0
