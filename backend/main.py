@@ -68,6 +68,7 @@ import longdub_edits
 import emotion_review
 import acting_direction
 import seed_acting
+import short_design
 from media_paths import resolve_job_audio, find_job_video, job_background_audio
 from shortdub_paths import line_audio_path, begin_operation, finish_operation, operation_active
 from shortdub_billing import studio_quote, debit_confirmed
@@ -3871,7 +3872,7 @@ def pricing_page():
 _NO_CACHE_HEADERS = {"Cache-Control": "no-cache"}
 
 @app.get("/app")
-def home():
+def home(design: str = ""):
     # Same server-side injection pattern as landing()/pricing_page() above
     # (this route used to just be a static FileResponse, but that can't set
     # a class on <body> before the page paints) -- reads the admin-set
@@ -3882,7 +3883,20 @@ def home():
     html = (BASE_DIR / "index.html").read_text(encoding="utf-8")
     if (_get_pricing_config().get("uiStyle") or "classic") == "new":
         html = html.replace("<body>", '<body class="ui-new">', 1)
+    # 1.113.0: the new design of the short dub (admin switch; ?design=new / ?design=old to look at either one)
+    html = short_design.apply(html, short_design.use_new(design))
     return HTMLResponse(html, headers=_NO_CACHE_HEADERS)
+
+
+@app.get("/short_new.js")
+def short_new_js():
+    """The new design of the short dub (1.113.0), drawn on top of index.html + app.js."""
+    return FileResponse(BASE_DIR / "short_new.js", media_type="application/javascript", headers=_NO_CACHE_HEADERS)
+
+
+@app.get("/short_new.css")
+def short_new_css():
+    return FileResponse(BASE_DIR / "short_new.css", media_type="text/css", headers=_NO_CACHE_HEADERS)
 
 @app.get("/admin_voice_controls.js")
 def admin_voice_controls_js():
@@ -5902,6 +5916,25 @@ def admin_seed_acting_post(body: AdminSeedActing, request: Request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     st = seed_acting.set_settings(on=body.on, per_line=body.per_line)
     return {**st, "ready": seed_acting.ready(FAL_API_KEY, GEMINI_API_KEY)}
+
+
+@app.get("/api/admin/short_design")
+def admin_short_design_get(request: Request):
+    """Which design the short-dub page shows (1.113.0)."""
+    if not _admin_check(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return short_design.settings()
+
+
+class AdminShortDesign(BaseModel):
+    new: bool = False
+
+
+@app.post("/api/admin/short_design")
+def admin_short_design_post(body: AdminShortDesign, request: Request):
+    if not _admin_check(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return short_design.set_settings(body.new)
 
 
 def _picture_num(value, default):

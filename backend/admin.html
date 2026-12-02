@@ -917,6 +917,16 @@ code { background: #0f172a; padding: 1px 5px; border-radius: 3px; font-size: 12p
         <button class="btn" onclick="savePricing()">💾 Save Appearance</button>
       </div>
 
+      <div class="card" id="cardShortDesign">
+        <h3>🧩 Short Dub Page Design</h3>
+        <p class="muted" style="margin-bottom:16px;">Which design customers see on the short-dub page (/app). <strong>New</strong>: 4 steps (Upload, Text, Voices, Result), line cards, a timeline above the lines, every note behind a small (?) and the page works on phones. <strong>Old</strong>: the 9-step page as before. Both run the same code, prices and buttons; only the layout changes. Saved as soon as you click, and used on the next page load. The preview links show either design without switching it for customers.</p>
+        <div class="form-group">
+          <label><input type="checkbox" id="sdNew" onchange="sdSave()" style="width:auto;vertical-align:middle;"> Show the <strong>new design</strong> to customers</label>
+          <span class="muted" id="sdState"></span><br>
+          <span class="muted"><a href="/app?design=new" target="_blank" rel="noopener">Preview the new design</a> &middot; <a href="/app?design=old" target="_blank" rel="noopener">Preview the old design</a></span>
+        </div>
+      </div>
+
       <div class="card">
         <h3>🏠 Home Page Design</h3>
         <p class="muted" style="margin-bottom:16px;">The design of the public site: the home page, Login, Pricing, Help, Terms and Privacy (the workspace at /app is not affected). Only the look changes: the text, languages, prices and buttons are the same in both. Takes effect on the next page load, no redeploy needed. The preview links show the home page in either design without switching it for visitors.</p>
@@ -1250,7 +1260,7 @@ function actSortHeads() {
   });
 }
 async function loadActivity() {
-  obLoad(); saLoad();
+  obLoad(); saLoad(); sdLoad();
   const days = document.getElementById('actDays').value || '7';
   document.getElementById('actTotals').textContent = 'Loading…';
   const r = await api('/api/admin/activity?days=' + encodeURIComponent(days));
@@ -1381,6 +1391,16 @@ async function saSave() {
   const per = parseInt(document.getElementById('saPerLine').value, 10);
   const r = await api('/api/admin/seed_acting', { method: 'POST', body: JSON.stringify({ on: document.getElementById('saOn').checked, per_line: Number.isFinite(per) ? per : 1 }) });
   if (r.ok) { saShow(r.data); toast('Film-like acting saved.'); } else LisanDialog.alert(r.data.error || 'Could not save.', { type: 'error' });
+}
+// 1.113.0: the design of the short-dub page (short_design.py)
+function sdShow(d) {
+  document.getElementById('sdNew').checked = !!d.new;
+  document.getElementById('sdState').textContent = d.new ? ' · customers see the new design' : ' · customers see the old design';
+}
+async function sdLoad() { const r = await api('/api/admin/short_design'); if (r.ok) sdShow(r.data); }
+async function sdSave() {
+  const r = await api('/api/admin/short_design', { method: 'POST', body: JSON.stringify({ new: document.getElementById('sdNew').checked }) });
+  if (r.ok) { sdShow(r.data); toast('Short dub design saved.'); } else { LisanDialog.alert(r.data.error || 'Could not save.', { type: 'error' }); sdLoad(); }
 }
 // 1.108.0: getting-started emails (onboarding.py)
 function obShow(d) {

@@ -1,0 +1,163 @@
+/* Lisan AI: the new design of the short dub (1.113.0). Only active with <html class="sd-new"> (see short_design.py). */
+
+/* the old design's extras that the new one does not show */
+html.sd-new #mobileBlockOverlay { display: none !important; }
+html.sd-new #step1_5Card, html.sd-new #voicesSection, html.sd-new .sd-gone, html.sd-new .card .step-sub { display: none !important; }
+html.sd-new .card h3.sd-h::before { display: none; }
+html.sd-new .card { max-width: 1000px; padding: 22px 24px; }
+
+/* step titles: a number in a circle */
+html.sd-new .card h3.sd-h { margin-bottom: 4px; padding-bottom: 0; border-bottom: 0; flex-wrap: wrap; }
+html.sd-new .sd-n { width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+html.sd-new .sd-sub { color: var(--text-muted); font-size: 13.5px; margin: 0 0 14px; }
+
+/* the 4 steps bar */
+html.sd-new .sd-stepper { display: flex; gap: 8px; max-width: 1000px; margin: 12px auto 0; padding: 0 1%; position: sticky; top: 0; z-index: 30; }
+html.sd-new .sd-st { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: var(--card); color: var(--text-muted); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow); }
+html.sd-new .sd-st:hover { background: var(--card); transform: none; }
+html.sd-new .sd-st:disabled { opacity: 1; cursor: default; }
+html.sd-new .sd-st i { font-style: normal; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--muted-surface); font-size: 12px; flex: none; }
+html.sd-new .sd-st.done { color: var(--success); }
+html.sd-new .sd-st.now { color: var(--primary-fg); border-color: var(--primary-fg); }
+html.sd-new .sd-st.now i { background: var(--primary); color: #fff; }
+html.sd-new .sd-st span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* buttons */
+html.sd-new button.sd-ghost { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 600; }
+html.sd-new button.sd-ghost:hover { background: var(--muted-surface); transform: none; }
+html.sd-new button.sd-main { font-size: 15px; padding: 11px 22px; }
+html.sd-new button.sd-go { background: var(--success); font-size: 16px; padding: 13px 24px; }
+html.sd-new .sd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* menus (Tools, ⋯ on a line) */
+html.sd-new .sd-dd { position: relative; display: inline-block; }
+html.sd-new .sd-menu { display: none; position: absolute; top: calc(100% + 4px); inset-inline-end: 0; z-index: 40; background: var(--card); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 6px; min-width: 250px; }
+html.sd-new .sd-menu.open { display: block; }
+html.sd-new .sd-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+html.sd-new .sd-menu button.sd-mi, html.sd-new .sd-menu .sd-mi { display: flex !important; align-items: center; gap: 8px; width: 100%; margin: 0; text-align: start; justify-content: flex-start; background: transparent; color: var(--text); font-size: 13.5px; font-weight: 500; padding: 8px 10px; border-radius: 7px; border: 0; box-shadow: none; min-height: 0; min-width: 0; }
+html.sd-new .sd-menu button.sd-mi:hover { background: var(--muted-surface); transform: none; }
+html.sd-new .sd-menu button.sd-mi.red, html.sd-new .sd-menu button.sd-mi.action-btn.red { color: var(--error); }
+html.sd-new .sd-menu .badge { margin-inline-start: auto; }
+
+/* "More options" and the other folding parts */
+html.sd-new details.sd-more { margin: 12px 0 0; font-size: 14px; }
+html.sd-new details.sd-more > summary { cursor: pointer; color: var(--primary-fg); font-weight: 600; width: max-content; max-width: 100%; }
+html.sd-new .sd-more-in { padding: 10px 0 0; display: grid; gap: 10px; }
+html.sd-new .sd-more-in .step1-options, html.sd-new .sd-more-in #lipsyncChoiceSection { margin: 0; }
+html.sd-new .sd-speakers { display: grid; gap: 6px; }
+html.sd-new .sd-speakers input { max-width: 320px; }
+html.sd-new .sd-lp { display: flex; align-items: center; gap: 6px; }
+
+/* step 1 */
+html.sd-new #step1Card .step1-layout { grid-template-columns: 1fr; }
+html.sd-new #step1Card .credits-info-box { background: none; border: 0; padding: 0; }
+html.sd-new #step1Card .credits-info-box:not(:has(#usageBox:not(.hidden))) { display: none; }
+html.sd-new #step1UploadRow { display: block; }
+html.sd-new #uploadMediaBtn.sd-drop { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 26px 16px; background: var(--muted-surface); color: var(--text); border: 2px dashed var(--border); border-radius: 14px; font-size: 16px; font-weight: 700; }
+html.sd-new #uploadMediaBtn.sd-drop:hover, html.sd-new #uploadMediaBtn.sd-drop.sd-over { border-color: var(--primary-fg); transform: none; background: var(--muted-surface); }
+html.sd-new #uploadMediaBtn .sd-drop-s { font-size: 12.5px; font-weight: 400; color: var(--text-muted); }
+html.sd-new #uploadMediaBtn #fileUploadLabel span[aria-hidden] { font-size: 26px; }
+html.sd-new #uploadMediaBtn #fileUploadLabel { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+html.sd-new .sd-startrow { margin-top: 14px; }
+html.sd-new .sd-startrow #voiceConsentSection { margin: 0 0 12px !important; background: transparent !important; border: 1px solid var(--border) !important; }
+
+/* step 2: tools bar and timeline */
+html.sd-new .sd-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 6px; }
+html.sd-new .sd-count { color: var(--text-muted); font-size: 13.5px; }
+html.sd-new #editorSection #textStepsNote { display: none; }
+html.sd-new #timelineSection.sd-tl { background: var(--muted-surface); border-radius: 12px; padding: 10px 12px; margin: 10px 0 4px; }
+html.sd-new #timelineSection .tl-bar { flex-wrap: wrap; }
+html.sd-new .sd-tltitle { font-size: 13.5px; display: inline-flex; align-items: center; }
+html.sd-new #timelineSection > .note { display: none; }
+html.sd-new:not(.sd-res) #timelineSection > button { display: none; }
+html.sd-new:not(.sd-res) #tlPlay { display: none; }
+html.sd-new.sd-res .sd-origplay { display: none; }
+html.sd-new .sd-origplay.playing { background: var(--primary-light); }
+html.sd-new #timelineWrap .sd-mk { position: absolute; top: 0; bottom: 0; width: 2px; background: #ef4444; z-index: 6; pointer-events: none; }
+
+/* step 2: every line a card */
+html.sd-new #segmentsTable thead { display: none; }
+html.sd-new #segmentsTable, html.sd-new #segmentsTable tbody { display: block; margin: 0; }
+html.sd-new #segmentsTable tr.sd-line { display: grid; grid-template-columns: auto auto auto 1fr auto; grid-template-areas: "num start end . act" "en en en en en" "ar ar ar ar ar" "spk style style style style"; gap: 4px 10px; align-items: center; background: var(--card); border: 1px solid var(--border); border-inline-start: 4px solid #2563eb; border-radius: 12px; padding: 8px 12px 10px; margin: 0 0 10px; }
+html.sd-new #segmentsTable tr.sd-line:hover { background: var(--card); }
+html.sd-new #segmentsTable tr.sd-line.locked { background: var(--locked-bg); }
+html.sd-new #segmentsTable tr.sd-line td { display: block; padding: 0; border: 0; min-width: 0; }
+html.sd-new #segmentsTable tr.sd-sp1 { border-inline-start-color: #d97706; }
+html.sd-new #segmentsTable tr.sd-sp2 { border-inline-start-color: #0f766e; }
+html.sd-new #segmentsTable tr.sd-sp3 { border-inline-start-color: #9333ea; }
+html.sd-new #segmentsTable tr.sd-sp4 { border-inline-start-color: #db2777; }
+html.sd-new #segmentsTable tr.sd-sp5 { border-inline-start-color: #65a30d; }
+html.sd-new #segmentsTable .sd-c-num { grid-area: num; justify-self: start; font-weight: 700; color: var(--primary-fg) !important; font-size: 13px; white-space: nowrap; }
+html.sd-new #segmentsTable .sd-c-start { grid-area: start; display: flex !important; align-items: center; gap: 6px; }
+html.sd-new #segmentsTable .sd-c-end { grid-area: end; }
+html.sd-new #segmentsTable .sd-c-start input, html.sd-new #segmentsTable .sd-c-end input { width: 78px; padding: 3px 6px; font-size: 12.5px; text-align: center; direction: ltr; }
+html.sd-new #segmentsTable .sd-arrow { color: var(--text-muted); }
+html.sd-new #segmentsTable .sd-c-act { grid-area: act; display: flex !important; align-items: center; gap: 2px; justify-self: end; }
+html.sd-new #segmentsTable .sd-c-act > .action-btn, html.sd-new #segmentsTable .sd-ib { background: transparent; color: var(--text-muted); border: 0; box-shadow: none; padding: 4px 8px; font-size: 15px; margin: 0; min-height: 0; min-width: 0; }
+html.sd-new #segmentsTable .sd-c-act > .action-btn:hover, html.sd-new #segmentsTable .sd-ib:hover { background: var(--muted-surface); color: var(--text); transform: none; }
+html.sd-new:not(.sd-res) #segmentsTable .sd-c-act > .action-btn.orange,
+html.sd-new:not(.sd-res) #segmentsTable .sd-c-act > .action-btn[data-i18n="none"]:not(.sd-mi) { display: none; }
+html.sd-new #segmentsTable .sd-c-en { grid-area: en; }
+html.sd-new #segmentsTable .sd-c-en textarea { min-height: 0; height: auto; border: 0; background: transparent; color: var(--text-muted); padding: 2px 0; font-size: 13.5px; resize: none; field-sizing: content; }
+html.sd-new #segmentsTable .sd-c-ar { grid-area: ar; display: flex !important; flex-direction: column; gap: 6px; }
+html.sd-new #segmentsTable .sd-c-ar textarea { font-size: 16px; min-height: 42px; field-sizing: content; border-radius: 9px; }
+html.sd-new #segmentsTable .sd-c-ar .sd-waqf { order: 3; }
+html.sd-new #segmentsTable .sd-c-spk { grid-area: spk; }
+html.sd-new #segmentsTable .sd-c-spk select { width: auto !important; max-width: 180px; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 600; }
+html.sd-new #segmentsTable .sd-c-style { grid-area: style; display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px; }
+html.sd-new #segmentsTable .sd-c-style > div:first-child { flex: 0 1 280px; order: 1; }
+html.sd-new #segmentsTable .sd-c-style > div:first-child select { width: auto !important; flex: none; }
+html.sd-new #segmentsTable .sd-c-style .sd-fit { order: 2; }
+html.sd-new #segmentsTable .sd-c-style > :not(div:first-child):not(.sd-fit) { order: 3; flex: 1 1 100%; }
+html.sd-new #segmentsTable .sd-c-spk { align-self: start; padding-top: 2px; }
+html.sd-new #segmentsTable .sd-c-ar .gender-check { align-self: flex-start; width: auto; background: var(--warning); color: #111; font-size: 12px; padding: 4px 10px; margin: 0; }
+html.sd-new #segmentsTable .sd-c-ar textarea { resize: vertical; }
+html.sd-new #segmentsTable .sd-c-style input[type="text"] { border-radius: 999px; padding: 3px 10px; font-size: 12.5px; }
+html.sd-new #segmentsTable .sd-c-style select { border-radius: 999px; padding: 3px 6px; font-size: 12.5px; }
+html.sd-new .sd-fit { margin-inline-start: auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
+html.sd-new .sd-fit.ok { color: var(--success); }
+html.sd-new .sd-fit.tight { color: var(--warning); }
+html.sd-new .sd-fit.long { color: var(--error); }
+html.sd-new #segmentsTable .sd-linemenu .sd-menu { min-width: 260px; }
+
+/* step 3: voices + Generate */
+html.sd-new .sd-vtools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; }
+html.sd-new .sd-vtools button { margin: 0; }
+html.sd-new #speakerVoicesSection > .note { display: none; }
+html.sd-new #speakerVoicesSection thead { display: none; }
+html.sd-new .sd-inner { box-shadow: none !important; border: 1px solid var(--border); margin: 10px 0 !important; padding: 14px 16px !important; max-width: none !important; background: var(--muted-surface); }
+html.sd-new .sd-inner h3 { font-size: 15px; margin-bottom: 8px; padding-bottom: 0; border-bottom: 0; }
+html.sd-new .sd-inner h3::before { display: none; }
+html.sd-new select.sd-need { outline: 2px solid var(--warning); outline-offset: 1px; }
+html.sd-new .sd-hint { font-size: 12.5px; color: var(--warning); margin-top: 4px; }
+html.sd-new #speakerVoicesSection:not(.hidden) + #generateSection.sd-gen, html.sd-new #generateSection.sd-gen { margin-top: -14px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 6px; }
+html.sd-new #generateSection > .note { display: none; }
+html.sd-new .sd-genline { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+html.sd-new .sd-genline details.sd-more { margin: 0; }
+html.sd-new .sd-set .sd-more-in { min-width: min(420px, 80vw); }
+html.sd-new .sd-set #enhanceBgRow { margin: 0 !important; }
+
+/* step 4 */
+html.sd-new #resultSavedBanner { display: none; }
+html.sd-new .sd-back { font-size: 12.5px; color: var(--text-muted); margin: 10px 0; }
+html.sd-new details.sd-mix > summary { color: var(--text); }
+html.sd-new details.sd-mix #volumeSection { margin-top: 8px !important; }
+html.sd-new #lipsyncSection > .note#lipsyncAlphaNote, html.sd-new #lipsyncSection > .note#lipsyncNote { display: none; }
+
+/* phones: one column, bigger touch targets, no horizontal scroll */
+@media (max-width: 768px) {
+  html.sd-new #userBar { flex-wrap: wrap; gap: 8px; padding-left: 10px; padding-right: 10px; }
+  html.sd-new #userBar > div { flex-wrap: wrap; gap: 6px !important; min-width: 0; max-width: 100%; }
+  html.sd-new #userBar .btn-logout, html.sd-new #userBar .credits-badge { padding: 6px 9px; font-size: 12.5px; }
+  html.sd-new #modeSwitch { max-width: calc(100vw - 16px); }
+  html.sd-new .card { margin: 10px 8px; padding: 16px 14px; max-width: none; }
+  html.sd-new .sd-stepper { padding: 0 8px; gap: 6px; }
+  html.sd-new .sd-st span { display: none; }
+  html.sd-new .sd-st { justify-content: center; }
+  html.sd-new #segmentsTable tr.sd-line { grid-template-columns: auto auto 1fr; grid-template-areas: "num num act" "start end ." "en en en" "ar ar ar" "spk spk spk" "style style style"; }
+  html.sd-new #segmentsTable td:has(.action-btn) { border: 0; }
+  html.sd-new #segmentsTable .sd-c-act > .action-btn, html.sd-new #segmentsTable .sd-ib { min-width: 38px; min-height: 38px; }
+  html.sd-new #speakerVoicesTable tr { display: grid; grid-template-columns: 1fr; }
+  html.sd-new #speakerVoicesTable td { display: block; border: 0; padding: 4px 0; }
+  html.sd-new .sd-menu { position: fixed; left: 8px; right: 8px; top: auto; bottom: 8px; min-width: 0; max-height: 70vh; overflow: auto; }
+}
