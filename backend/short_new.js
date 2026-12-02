@@ -504,6 +504,55 @@
     }
   }
 
+  // ------------------------------------------------------------------ step numbers in messages
+  // app.js's messages name the old 9 steps ("play Step 6", "Pick voices in Step 4", "Re-clone in Step 3.5"). In the new design the
+  // same message names the new step: 1 and 1.5 -> 1, 2 -> 2, 3 to 5 -> 3, 5.5 to 7 -> 4. Only the text shown on screen changes
+  // (pop-up messages, their history, message boxes, (?) bubbles), so app.js's own translations of the messages keep working.
+  function newStep(n, d) {
+    var v = parseFloat(n + (d ? "." + d : ""));
+    return v < 2 ? 1 : v < 3 ? 2 : v < 5.5 ? 3 : 4;
+  }
+  function renumber(t) {
+    if (!t || !/Step \d|الخطوة \d/.test(t)) return t;
+    return t.replace(/\bthe Step 4 table\b/g, "the Step 3 list").replace(/\bStep 4 table\b/g, "Step 3 list")
+            .replace(/جدول الخطوة 4/g, "قائمة الخطوة 3")
+            .replace(/\bStep (\d)(?:\.(\d))?/g, function (m, n, d) { return "Step " + newStep(n, d); })
+            .replace(/الخطوة (\d)(?:\.(\d))?/g, function (m, n, d) { return "الخطوة " + newStep(n, d); });
+  }
+  var MSG_AREAS = "#notifyPanel, #notifyHistoryPanel, .ld-overlay, .lt-bubble";
+  var written = typeof WeakMap === "function" ? new WeakMap() : null;      // each text is renumbered once (4 must not become 3 again)
+  function fixText(t) {
+    if (written && written.get(t) === t.nodeValue) return;
+    var v = renumber(t.nodeValue);
+    if (v !== t.nodeValue) t.nodeValue = v;
+    if (written) written.set(t, t.nodeValue);
+  }
+  function fixSteps(node) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      var p = node.parentNode;
+      if (p && p.closest && p.closest(MSG_AREAS)) fixText(node);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    var inside = node.closest && node.closest(MSG_AREAS);
+    var roots = inside ? [node] : Array.prototype.slice.call(node.querySelectorAll ? node.querySelectorAll(MSG_AREAS) : []);
+    roots.forEach(function (r) {
+      var w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT), t;
+      while ((t = w.nextNode())) fixText(t);
+    });
+  }
+  function watchSteps() {
+    fixSteps(document.body);
+    new MutationObserver(function (list) {
+      list.forEach(function (m) {
+        if (m.type === "characterData") fixSteps(m.target);
+        else Array.prototype.forEach.call(m.addedNodes, fixSteps);
+      });
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  window._sdRenumber = renumber;
+
   // ------------------------------------------------------------------ start
   function hookRender(name, after) {
     var prev = window[name];
@@ -520,7 +569,7 @@
   function start() {
     var mode = $("modeSwitch");
     if (mode && mode.parentNode) mode.parentNode.insertBefore(stepper, mode.nextSibling);
-    [buildStep1, buildStep2, buildStep3, buildStep4, watchGenerate].forEach(function (f) { try { f(); } catch (e) { if (window.console) console.error("short_new:", e); } });
+    [buildStep1, buildStep2, buildStep3, buildStep4, watchGenerate, watchSteps].forEach(function (f) { try { f(); } catch (e) { if (window.console) console.error("short_new:", e); } });
     hookRender("renderTable", lineCards);
     hookRender("renderSpeakerVoices", markVoices);
     var tb = document.querySelector("#segmentsTable tbody");

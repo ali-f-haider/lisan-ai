@@ -61,6 +61,8 @@ class WiringTests(unittest.TestCase):
                     "confirmTimeline", "/api/source/", "ارفع الفيديو", "راجع النص العربي", "اختر صوتاً لكل متحدث", "دبلجتك العربية"):
             self.assertIn(key, js)
         self.assertNotIn("Seed", js)
+        for key in ("function renumber(t)", "the Step 3 list", "قائمة الخطوة 3", "#notifyPanel, #notifyHistoryPanel, .ld-overlay, .lt-bubble", "written.get(t) === t.nodeValue"):
+            self.assertIn(key, js)      # old step numbers in messages are shown as the new ones, once
         css = (ROOT / "short_new.css").read_text(encoding="utf-8")
         self.assertIn("html.sd-new #mobileBlockOverlay { display: none !important; }", css)
         for line in css.splitlines():
