@@ -10752,6 +10752,26 @@ async def longdub_correction_emotion_clip(job_id: str, request: Request, segment
         sample.unlink(missing_ok=True)
 
 
+@app.post("/api/longdub/{job_id}/corrections/shorter")
+async def longdub_correction_shorter(job_id: str, body: LongDubCorrectionAction, request: Request):
+    """1.114.0: a shorter Arabic wording of one line with the same meaning, for the "Shorter Arabic" button of a line whose end
+    was cut. Nothing is changed here: the page shows the wording and the customer decides. Free (a few tenths of a cent)."""
+    uid, job, err = _ld_job(request, job_id)
+    if err: return err
+    if _rate_limited(request, "line_shorter", 20, 60):
+        return JSONResponse({"error": customer_message(_RATE_LIMIT_MSG)}, status_code=429)
+    if job.get("status") != "done" or longdub_edits.active(job):
+        return JSONResponse({"error": "Wait for this project to finish before editing."}, status_code=409)
+    try:
+        text = await asyncio.to_thread(longdub_edits.suggest_shorter, job, body.segment_id)
+    except ValueError as ex:
+        return JSONResponse({"error": customer_message(str(ex))}, status_code=409)
+    except Exception as ex:
+        print(f"[longdub] shorter wording failed: {type(ex).__name__}: {ex}")
+        return JSONResponse({"error": "The AI service did not answer. Please try again."}, status_code=503)
+    return {"ok": True, "segment_id": body.segment_id, "text": text}
+
+
 @app.post("/api/longdub/{job_id}/corrections/quote")
 def longdub_corrections_quote(job_id: str, body: LongDubCorrectionSelection, request: Request):
     uid, job, err = _ld_job(request, job_id)

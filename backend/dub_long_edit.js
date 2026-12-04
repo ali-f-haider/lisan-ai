@@ -239,6 +239,74 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     } catch(ex) { error(ex); }
     finally { if (tools) closeCtx(tools.ctx); setBusy(false); }
   }
+  /* 1.114.0: what went wrong with a corrected line (row.check, see line_check.py) and one-click fixes; and before a dub, a
+     warning when a tight line has a "How it is said" note that makes voices slow. */
+  var SLOW_WORDS=['measured','slowly','slow','pausing','pauses','pause','hesitant','hesitating','hesitation','hesitantly','deliberate','deliberately','drawn out','drawn-out','dragging','lingering','unhurried','carefully','careful','trailing off','savoring','savouring','halting','reflective','contemplative','dreamy','sleepy','weary'];
+  function slowWords(){var found=[];Array.prototype.forEach.call(arguments,function(t){var low=' '+String(t||'').toLowerCase().replace(/[^a-z\- ]/g,' ')+' ';SLOW_WORDS.forEach(function(w){if(new RegExp('(^|[^a-z])'+w.replace(/[-]/g,'\\-')+'([^a-z]|$)').test(low)&&!found.some(function(f){return f.indexOf(w)>-1||w.indexOf(f)>-1;}))found.push(w);});});return found;}
+  function secs(v){return (Math.round(Number(v)*10)/10).toFixed(1);}
+  async function saveActingText(row,text){
+    await save();
+    var response=await fetch('/api/longdub/'+project.id+'/acting',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({segment_id:row.segment_id,text:text,correction:true})});
+    var data=await response.json().catch(function(){return {};});
+    if(!response.ok)throw new Error(data.error||tr('Request failed.','تعذّر تنفيذ الطلب.'));
+    row.acting_text=data.acting_text;row.acting_by=data.acting_by;row.acting_note=data.acting_note;return data;
+  }
+  function pick(row){selected.add(row.segment_id);count();}
+  async function normalPace(row){
+    if(working)return;setBusy(true);
+    try{
+      var base=String(row.acting_note||'');slowWords(base).forEach(function(w){base=base.replace(new RegExp(w.replace(/[-]/g,'\\-'),'ig'),'');});
+      base=base.replace(/\s*,\s*(,\s*)+/g,', ').replace(/^[\s,]+|[\s,]+$/g,'').replace(/\s{2,}/g,' ');
+      var words=base.split(/\s+/).filter(Boolean).slice(0,8).join(' ');
+      await saveActingText(row,(words?words+', ':'')+'normal pace, no long pauses');
+      row.check=null;pick(row);renderLines();notify('success',tr('"How it is said" now asks for a normal pace. The line is selected: dub it again.','أصبحت «كيف تُقال الجملة» تطلب سرعة عادية. السطر محدد: دبلجه من جديد.'));
+    }catch(ex){error(ex);}finally{setBusy(false);}
+  }
+  async function shorterArabic(row){
+    if(working)return;setBusy(true);
+    try{
+      await save();var data=await api('/api/longdub/'+project.id+'/corrections/shorter','POST',{segment_id:row.segment_id});
+      setBusy(false);
+      if(await LisanDialog.confirm(tr('A shorter wording with the same meaning:','صياغة أقصر بالمعنى نفسه:')+'\n\n'+data.text+'\n\n'+tr('Use it for this line?','هل تستخدمها لهذا السطر؟'))){
+        change(row,'arabic_text',data.text);row.check=null;pick(row);renderLines();
+      }
+    }catch(ex){error(ex);setBusy(false);}
+  }
+  function usePause(row,next,need){
+    var end=Math.min(next?next.start-0.05:row.end+2,row.start+Math.max(need||0,row.end-row.start));
+    if(!(end>row.end+0.02))return;
+    change(row,'end',Math.round(end*1000)/1000);row.check=null;pick(row);renderLines();
+  }
+  function lineAdvice(row,next,arabicText){
+    var c=row.check,box=document.createElement('div');box.className='ld-advice';
+    function p(text,cls){var e=document.createElement('p');e.className=cls||'';e.textContent=text;box.appendChild(e);return e;}
+    function act(en,ar,fn){var b=document.createElement('button');b.type='button';b.className='btn-plain ld-fix';b.textContent=tr(en,ar);b.onclick=fn;row_.appendChild(b);}
+    var row_=document.createElement('div');row_.className='ld-fixes';
+    var gap=next?next.start-row.end:2;
+    if(c&&(c.cut||c.word_problem)){
+      box.classList.add('bad');
+      if(c.cut)p(tr('✂ The end of this line was cut: the voice needed '+secs(c.need)+' s, the line has '+secs(c.have)+' s.','✂ قُطع آخر هذا السطر: احتاج الصوت إلى '+secs(c.need)+' ث، وللسطر '+secs(c.have)+' ث.')+(c.retried?tr(' We tried it twice.',' جرّبناه مرتين.'):''),'ld-adv-h');
+      if(c.word_problem)p(tr('🔤 A word may be missing or wrong: ','🔤 قد تكون كلمة ناقصة أو خاطئة: ')+c.word_problem,'ld-adv-h');
+      (c.pauses||[]).slice(0,3).forEach(function(x){p(x.after?tr('• The voice paused '+secs(x.sec)+' s after «'+x.after+'».','• توقّف الصوت '+secs(x.sec)+' ث بعد «'+x.after+'».'):tr('• The voice paused '+secs(x.sec)+' s in the middle.','• توقّف الصوت '+secs(x.sec)+' ث في المنتصف.'));});
+      if(c.slow_pct)p(tr('• It read '+c.slow_pct+'% slower than usual.','• قرأ أبطأ من المعتاد بنسبة '+c.slow_pct+'٪.'));
+      (c.note_words||[]).slice(0,2).forEach(function(w){p(tr('• "How it is said" says “'+w+'”, which makes the voice slow.','• ملاحظة «كيف تُقال الجملة» تقول «'+w+'»، وهذا يُبطئ الصوت.'));});
+      if(c.cut){
+        if((c.note_words||[]).length||(c.pauses||[]).length||c.slow_pct)act('🏃 Read at normal pace','🏃 اقرأ بسرعة عادية',function(){normalPace(row);});
+        act('✂ Shorter Arabic','✂ عربية أقصر',function(){shorterArabic(row);});
+        if(gap>0.15)act('⏱ Use the pause after the line','⏱ استخدم الوقفة بعد السطر',function(){usePause(row,next,c.need);});
+      } else act('🔁 Make it again','🔁 أنشئه من جديد',function(){pick(row);var b=document.querySelector('.ld-seg[data-id="'+row.segment_id+'"] .lc-pick input');if(b)b.checked=true;notify('info',tr('The line is selected: dub it again.','السطر محدد: دبلجه من جديد.'));});
+      box.appendChild(row_);return box;
+    }
+    if(c&&c.words_checked){box.classList.add('good');p(tr('✓ The last take was checked: it fits its time and every word was said.','✓ فُحص آخر أداء: يناسب الوقت وقيلت كل الكلمات.'));return box;}
+    var fit=window.LisanLineCard?LisanLineCard.fitOf(arabicText,row.start,row.end,next?next.start:null,lang):null;
+    var slow=slowWords(row.acting_note,row.emotion);
+    if(fit&&fit.cls!=='ok'&&slow.length){
+      box.classList.add('warn');
+      p(tr('⚠ This line may be too long with the note “'+slow[0]+'”. Voices read slowly with it. Try “normal pace”.','⚠ قد يكون هذا السطر طويلاً مع ملاحظة «'+slow[0]+'»، فالصوت يقرأ معها ببطء. جرّب «سرعة عادية».'));
+      act('🏃 Read at normal pace','🏃 اقرأ بسرعة عادية',function(){normalPace(row);});box.appendChild(row_);return box;
+    }
+    return null;
+  }
   function renderLines() {
     page=Math.max(0,Math.min(page,Math.ceil(state.segments.length/10)-1)); renderPages(); $('lines').replaceChildren();
     state.segments.slice(page*10,page*10+10).forEach(function(row,index) {
@@ -287,9 +355,10 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
       speaker.classList.add('lc-chip');
       var picker=right.querySelector('.ld-edit-style'), ending=right.querySelector('.ld-waqf');
       var spIndex=Math.max(0,state.speaker_list.findIndex(function(x){return x.id===row.speaker_id;}));
+      var nextRow0=state.segments[state.segments.indexOf(row)+1],advice=lineAdvice(row,nextRow0,arabic.value);
       var card=LisanLineCard.build({card:line,lang:lang,pick:label,number:page*10+index+1,speakerIndex:spIndex,
         times:[tfs[0],tfs[1]],warnings:[badge,typeof vg!=='undefined'?vg:null],
-        icons:[actBtn,bPlay,bSplit,bIns,bDel],more:[bMan,removalBtn],notes:[warning,typeof notice!=='undefined'?notice:null],
+        icons:[actBtn,bPlay,bSplit,bIns,bDel],more:[bMan,removalBtn],notes:[warning,typeof notice!=='undefined'?notice:null,advice],
         original:original,arabic:arabic,arabicIcons:[bRe,bTash],bodyExtra:[countText],
         chips:[speaker,picker,bStyle,ending],acting:acting});
       bStyle.classList.remove('lc-chip');

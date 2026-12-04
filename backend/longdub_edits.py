@@ -10,6 +10,7 @@ import shutil
 import time
 import uuid
 import speech_removal
+import line_check
 import longdub_service as ld
 import dub_review
 from shortdub_billing import debit_confirmed
@@ -214,7 +215,7 @@ def view(parent):
     current = rows(parent)
     removal_file = ld._wd(parent) / speech_removal.FILE_NAME
     import acting_direction
-    current = [dict(r, **acting_direction.view(r)) for r in current]      # "How it is said" (1.110.0): what the field shows
+    current = [dict(r, **acting_direction.view(r), check=check_view(parent, r)) for r in current]      # "How it is said" (1.110.0) + 1.114.0
     return {'segments': current, 'speech_removals': speech_removal.read(removal_file),
             'speech_removal_configured': removal_file.exists(), 'batches': dub_review.batches(current, parent.get('correction_reviewed')),
             'overlaps': dub_review.overlaps(current), 'speaker_list': parent.get('speaker_list', []),
@@ -412,6 +413,105 @@ def _acting_settle(job, plan):
     ld._save(job)
 
 
+_POOL = None
+
+
+def _check_pool():
+    global _POOL
+    if _POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="line-check")
+    return _POOL
+
+
+def _word_check(job_id, path, text):
+    """The film-like acting's letter-by-letter check, on a corrected line's normal take: (ok, problem)."""
+    import seed_acting
+    return seed_acting._gemini_check(job_id, path, text, ld.GEMINI_API_KEY)
+
+
+def _settle_checks(job, parent, checks, futs):
+    """Puts the checks of this run on the project (one per line, the newest wins). Never raises."""
+    try:
+        for sid, fut in futs.items():
+            try:
+                ok, problem = fut.result(timeout=150)
+                checks[sid]['words_checked'] = True
+                if not ok and problem and 'could not run' not in problem and 'check failed' not in problem:
+                    checks[sid]['word_problem'] = str(problem)[:160]
+            except Exception:
+                pass
+        if not checks:
+            return
+        job['line_checks'] = checks
+        kept = parent.setdefault('line_checks', {})
+        kept.update(checks)
+        bad = [s for s, c in checks.items() if line_check.has_problem(c)]
+        ld._ev(job, 'line_checks', 'partial' if bad else 'ok',
+               f"{len(checks)} line(s) checked; cut: {sum(1 for c in checks.values() if c.get('cut'))}; "
+               f"word problems: {sum(1 for c in checks.values() if c.get('word_problem'))}; "
+               f"tried twice: {sum(1 for c in checks.values() if c.get('retried'))}"
+               + ('; ' + '; '.join(f"{s}: {json.dumps({k: checks[s][k] for k in ('cut', 'need', 'have', 'pauses', 'slow_pct', 'note_words', 'word_problem') if checks[s].get(k)}, ensure_ascii=False)}" for s in bad[:8]) if bad else ''))
+        ld._save(parent); ld._save(job)
+    except Exception as ex:
+        print(f"[longdub] line checks not saved: {type(ex).__name__}: {ex}")
+
+
+def check_view(parent, row):
+    """The newest check of a line, while the line is unchanged since it was made (else None)."""
+    c = (parent.get('line_checks') or {}).get(row.get('segment_id'))
+    if not c or c.get('fp') != line_check.fingerprint(row):
+        return None
+    return {k: c.get(k) for k in ('cut', 'need', 'have', 'pauses', 'slow_pct', 'note_words', 'word_problem', 'retried', 'words_checked')}
+
+
+def suggest_shorter(parent, segment_id):
+    """A shorter Arabic wording of one line, with the same meaning (the same AI steps as the first dub's shortening): the text,
+    or ValueError with the reason. Nothing is changed: the page shows it and the customer decides."""
+    import gemini_service
+    import arabic_rewrite_guard
+    current = rows(parent)
+    row = next((r for r in current if r.get('segment_id') == segment_id), None)
+    if row is None:
+        raise ValueError('This line is not part of the selected project.')
+    cur = (row.get('arabic_text') or '').strip()
+    n = ld._ar_letters(cur)
+    if n < 6:
+        raise ValueError('This line is already very short.')
+    c = (parent.get('line_checks') or {}).get(segment_id) or {}
+    ratio = 0.8
+    if c.get('cut') and c.get('need') and c.get('have'):
+        ratio = max(0.5, min(0.85, float(c['have']) / float(c['need']) * 0.92))
+    gender = ld._rephrase_gender(parent, row, current)
+    context = gender.get('lines', {}).get(segment_id, {})
+    reviewed = gender['reviewed_arabic_text']
+    gender_kw = {'gender': gender} if (gender.get('speakers') or context.get('reviewed_addressee') or context.get('addressee_is')
+                                       or arabic_rewrite_guard.address_gender(reviewed)) else {}
+    code = languages.get(parent.get('source_language')).code
+    src_kw = {'source_language': code} if code != 'en' else {}
+    ctx = ld._shorten_context(current, segment_id)
+    rejected = []
+    for _ in range(2):
+        new = gemini_service.shorten_arabic_line(parent['id'], row.get('text') or '', cur, max(3, int(n * ratio)), ld.GEMINI_API_KEY,
+                                                 **gender_kw, **src_kw, context=ctx, rejected=rejected)
+        if not new or ld._ar_letters(new) >= n * 0.95:
+            continue
+        if ld.needs_tashkeel(new):
+            try:
+                got = gemini_service.add_tashkeel_lines(parent['id'], [{'segment_id': segment_id, 'arabic_text': new}], ld.GEMINI_API_KEY)
+                if got:
+                    new = ld.merge_tashkeel(new, got.get(segment_id, ''))
+            except Exception:
+                pass
+        if arabic_rewrite_guard.conflict(reviewed, new, context.get('speaker_gender'), context.get('addressee_is') or context.get('reviewed_addressee')):
+            continue
+        verdict = gemini_service.check_shortened_arabic(parent['id'], row.get('text') or '', reviewed, new, ld.GEMINI_API_KEY, **src_kw, context=ctx)
+        if verdict and verdict.get('same'):
+            return new
+        rejected.append({'text': new, 'lost': (verdict or {}).get('lost') or 'the meaning check gave no answer'})
+    raise ValueError('No shorter wording with the same meaning was found. Try changing "How it is said" instead.')
+
+
 def run(job):
     """Checkpoint each generated line; never generate an unselected voice line."""
     import inworld_service
@@ -450,6 +550,7 @@ def run(job):
                 parent['edit_assets'] = True
                 parent['edit_voice_last_used'] = time.time()
                 ld._save(parent); ld._save(job)
+        line_checks, word_futs = {}, {}
         for i, row in enumerate(plan['rows']):
             sid = row['segment_id']
             if sid in checkpoint and (fit / f'{sid}.wav').exists():
@@ -458,7 +559,8 @@ def run(job):
             voice = job.get('correction_voices', {}).get(row['speaker_id']) or voice_map.get(row['speaker_id'])
             _later = sorted(r['start'] for r in rows(parent) if r['segment_id'] != sid and r['start'] >= row['end'] - 0.05)
             gap = (_later[0] - row['end']) if _later else 99.0       # silence after the line: a long one is a real stop
-            audio, err = ld._tts_with_retry(voice, inworld_service.row_tag(row) + row['arabic_text'].strip(), row.get('waqf'), gap, parent.get('delivery_mode'))
+            voice_text = inworld_service.row_tag(row) + row['arabic_text'].strip()
+            audio, err = ld._tts_with_retry(voice, voice_text, row.get('waqf'), gap, parent.get('delivery_mode'))
             if audio is None:
                 # A deleted provider voice cannot be recovered by reusing its old ID. Next quote includes a clone.
                 if '404' in str(err):
@@ -473,6 +575,27 @@ def run(job):
             meta = ld._fit_line(raw, fit / f'{sid}.wav', slot, room, ref, row['start'] if source else 0)
             if sid in (plan.get('acting_ids') or []):
                 meta = _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, row['start'] if source else 0)
+            # 1.114.0 (line_check): a take that would have its end cut gets one more try -- takes differ, and the second one often
+            # fits. The shorter of the two is used. Then the take is measured (free) and its words are checked (in the background).
+            retried = False
+            if meta.get('engine') != 'seed' and meta['dur'] > room + 0.02:
+                audio2, _err2 = ld._tts_with_retry(voice, voice_text, row.get('waqf'), gap, parent.get('delivery_mode'))
+                if audio2 is not None:
+                    retried = True
+                    raw2 = work / f'{sid}.try2.mp3'; raw2.write_bytes(audio2)
+                    m2 = ld._fit_line(raw2, fit / f'{sid}.try2.wav', slot, room, ref, row['start'] if source else 0)
+                    if m2['dur'] < meta['dur']:
+                        os.replace(fit / f'{sid}.try2.wav', fit / f'{sid}.wav'); raw.unlink(missing_ok=True); raw, meta = raw2, m2
+                    else:
+                        (fit / f'{sid}.try2.wav').unlink(missing_ok=True); raw2.unlink(missing_ok=True)
+                    ld._ev(job, 'line_retried', 'ok', f"{sid}: the take was too long for its time, tried once more; "
+                           + ('the second take is used' if raw == raw2 else 'the first take was shorter'))
+            check = line_check.diagnose(raw if meta.get('engine') != 'seed' else fit / f'{sid}.wav', row, meta, room, ld.TEMPO_MAX,
+                                        note_text=inworld_service.row_tag(row))
+            check.update(retried=retried, fp=line_check.fingerprint(row), job=job['id'], at=time.time())
+            line_checks[sid] = check
+            if not check['cut'] and meta.get('engine') != 'seed' and ld.GEMINI_API_KEY:
+                word_futs[sid] = _check_pool().submit(_word_check, job['id'], fit / f'{sid}.wav', row['arabic_text'])
             # the original line is measured the same way as the corrected line (the speech level, see ld._speech_levels), so the two compare
             original = None
             if source:
@@ -498,6 +621,7 @@ def run(job):
             checkpoint[sid] = meta; ld._save(job)
             raw.unlink(missing_ok=True)
         _acting_settle(job, plan)
+        _settle_checks(job, parent, line_checks, word_futs)
         ld._mark(job, 'mix', 72, 'Placing the corrected lines on the timeline…'); ld._save(job)
         pieces = []
         # Silence is the base of every chunk; only selected voice clips are placed on it.
