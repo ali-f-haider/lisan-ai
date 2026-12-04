@@ -382,6 +382,7 @@ var T = {
     doneNotesHeading: "What to know about this dub", moreDownloadsHeading: "More downloads", nextHeading: "What next?",
     doneText: function (kind, dur) { return "Your dubbed " + kind + " (" + dur + ") is ready. You can correct selected lines on the correction page. Saved voices are retained for {voice_period} after last use, or until you finish corrections."; },
     kindVideo: "video", kindAudio: "audio",
+    actingHint: "🎭 Not happy with how a line is acted? Open this dub in the correction page and press 🎭 Improve the acting on that line: it is spoken again like the original actor, in the same voice. Only those lines are charged.", correctBtn: "✎ Correct this dub",
     download: "⬇️ Download", fileGone: "This file has expired or was deleted. It is kept for your plan's storage period.",
     doneWarn: function (n) { return n + " line(s) could not be dubbed and were left silent (their price was refunded)."; },
     doneLip: function (a, b) { return "Lip-sync: " + a + " of " + b + " clips were lip-synced."; },
@@ -687,6 +688,7 @@ var T = {
     doneNotesHeading: "ما يجب معرفته عن هذا الدبلاج", moreDownloadsHeading: "تنزيلات إضافية", nextHeading: "ماذا بعد؟",
     doneText: function (kind, dur) { return "الـ" + kind + " المدبلج (" + dur + ") جاهز. يمكنك تصحيح أسطر محددة في صفحة التصحيحات. تُحفظ الأصوات {voice_period} بعد آخر استخدام، أو حتى إنهاء التصحيحات."; },
     kindVideo: "فيديو", kindAudio: "صوت",
+    actingHint: "🎭 لم يعجبك أداء سطر ما؟ افتح هذه الدبلجة في صفحة التصحيح واضغط 🎭 «حسّن الأداء التمثيلي» على ذلك السطر: يُنطق من جديد كما أدّاه الممثل الأصلي، بالصوت نفسه. لا تُحسب إلا تلك الأسطر.", correctBtn: "✎ صحّح هذه الدبلجة",
     download: "⬇️ تنزيل", fileGone: "انتهت صلاحية هذا الملف أو حُذف. يُحتفظ به طوال مدة التخزين في باقتك.",
     doneWarn: function (n) { return "تعذّرت دبلجة " + n + " سطر وتُرك صامتاً (وأُعيد ثمنه)."; },
     doneLip: function (a, b) { return "مزامنة الشفاه: تمت مزامنة " + a + " من " + b + " مقطعاً."; },
@@ -1148,6 +1150,8 @@ function renderJob() {
       if (r.watermark && r.kind === "video") h += "<div class='ld-warn'>" + esc(T.wmNote) + ' <a href="/pricing">' + esc(T.buyCredits) + "</a></div>";
       if (r.lipsync) h += "<p class='note'>" + esc(T.doneLip(r.lipsync.synced, r.lipsync.clips)) + "</p>";
       h += '<div class="ld-row-btns"><a class="ld-dl" href="/api/longdub/' + esc(j.id) + '/download">' + esc(T.download) + "</a></div>";
+      // 1.113.1: the film-like acting is made line by line on the correction page (no longer for every line of a dub)
+      h += "<p class='note' id='actingHint'>" + esc(T.actingHint) + ' <a class="btn-plain" href="/dub-long-edit?project=' + encodeURIComponent(j.id) + '">' + esc(T.correctBtn) + "</a></p>";
       doneCardsHtml = doneNotesCard(j, r) + doneCard("doneMore", T.moreDownloadsHeading, doneDownloadsHtml(j)) +
         '<div class="card" id="packCard"><h3>' + esc(T.packHeading) + q(esc(T.packNote)) + '</h3><div id="packBox">' + packInner(j) + "</div></div>" +
         doneCard("doneNext", T.nextHeading, '<div class="ld-row-btns"><button id="btnRedo">' + esc(T.redoBtn) + '</button><button class="btn-plain" id="btnNew">' + esc(T.startNew) + "</button></div>" + showLinesHtml(j));

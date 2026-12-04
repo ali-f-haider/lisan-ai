@@ -5603,6 +5603,10 @@ window.cleanOldClones = function () {
             en: '⚠️ <strong>Important:</strong> Your uploaded source file and any in-progress editing are temporary and can be lost if you close this page or your session ends. Once you generate a result, it\'s saved to your <a href="/account" style="color:#92400e;">Account</a> page — 30 days with an active <a href="/account#subscription" style="color:#92400e;">subscription</a>, or 48 hours otherwise — download it any time from there.',
             ar: '⚠️ <strong>مهم:</strong> ملفك المصدر المرفوع وأي تحرير جارٍ مؤقتان وقد يُفقدان عند إغلاق هذه الصفحة أو انتهاء الجلسة. بعد توليد النتيجة، تُحفظ في صفحة <a href="/account" style="color:#92400e;">حسابك</a> — 30 يومًا مع <a href="/account#subscription" style="color:#92400e;">اشتراك</a> فعّال، أو 48 ساعة بخلاف ذلك — نزّلها في أي وقت من هناك.'
         },
+        actingHint: {
+            en: '🎭 Not happy with how a line is acted? Press 🎭 on that line in Step 2: it is spoken again like the original actor, in the same voice. Only that line is charged.',
+            ar: '🎭 لم يعجبك أداء سطر ما؟ اضغط 🎭 على ذلك السطر في الخطوة 2: يُنطق من جديد كما أدّاه الممثل الأصلي، بالصوت نفسه. لا يُحسب إلا ذلك السطر.'
+        },
         resultSavedBanner: {
             en: '✅ This result is saved to your <a href="/account" style="color:#92400e;">Account</a> page — 30 days with an active <a href="/account#subscription" style="color:#92400e;">subscription</a>, or 48 hours otherwise. Your uploaded source file is still temporary — download or keep editing before you close this session.',
             ar: '✅ تم حفظ هذه النتيجة في صفحة <a href="/account" style="color:#92400e;">حسابك</a> — 30 يومًا مع <a href="/account#subscription" style="color:#92400e;">اشتراك</a> فعّال، أو 48 ساعة بخلاف ذلك. ملفك المصدر المرفوع لا يزال مؤقتًا — نزّله أو استمر في التحرير قبل إغلاق هذه الجلسة.'

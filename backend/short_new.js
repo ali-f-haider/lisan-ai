@@ -491,8 +491,8 @@
       new MutationObserver(syncMix).observe(vol, { attributes: true, attributeFilter: ["class"] });
     }
     var back = el("p", "sd-back");
-    say(back, "⏱ To move a line, use the timeline in Step 2, then press Apply there. To change one line, press 🔄 or 🎭 on it in Step 2: only that line is made again.",
-              "⏱ لتحريك سطر استخدم الخط الزمني في الخطوة ٢ ثم اضغط «تطبيق» هناك. ولتغيير سطر واحد اضغط 🔄 أو 🎭 عليه في الخطوة ٢: يُعاد إنشاء ذلك السطر فقط.");
+    say(back, "⏱ To move a line, use the timeline in Step 2, then press Apply there. To make one line again, press 🔄 on it in Step 2.",
+              "⏱ لتحريك سطر استخدم الخط الزمني في الخطوة ٢ ثم اضغط «تطبيق» هناك. ولإعادة إنشاء سطر واحد اضغط 🔄 عليه في الخطوة ٢.");
     var mergeSec = $("mergeSection");
     card.insertBefore(back, mergeSec || null);
     var lip = $("lipsyncSection");

@@ -10703,8 +10703,15 @@ async def longdub_correction_emotion(job_id: str, body: LongDubCorrectionAction,
     row = next((r for r in longdub_edits.rows(job) if r["segment_id"] == body.segment_id), None)
     source = longdub_edits.listening_source(job)
     audio = longdub_service._wd(source) / "vocals_mono.wav" if source else None
-    if not row or audio is None or not audio.exists():
-        return JSONResponse({"error": "Attach the original file first to check this line's style from audio."}, status_code=409)
+    if audio is None or not audio.exists():
+        # 1.113.1: no separated voices (the attached original is still being prepared, or its copy was removed after a day
+        # without use): listen to the original sound of the player instead -- the voices with the music, still enough to hear the style.
+        heard = longdub_edits.player_source(job)
+        audio = longdub_service.preview_path(heard) if heard else None
+    if not row:
+        return JSONResponse({"error": "This line is not part of the selected project."}, status_code=409)
+    if audio is None or not audio.exists():
+        return JSONResponse({"error": "The original audio is not on the server any more (it is removed after a day without use). Attach the original file again, wait until it says the original audio is recovered, then check the style."}, status_code=409)
     if row["end"] - row["start"] > 30:
         return JSONResponse({"error": "Split this line before checking its style."}, status_code=400)
     return _emotion_audio_review(job_id, audio, row["start"], row["end"], row.get("emotion"))

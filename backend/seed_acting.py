@@ -212,13 +212,16 @@ def _gemini_check(job_id, audio_path, text, gemini_key):
             small.unlink()
         except Exception:
             pass
-        prompt = ("You check an Arabic dub line. The script (Modern Standard Arabic) is: «" + clean_text(text) + "». Listen to the "
-                  "audio. ok is false only when a word of the script is missing, an extra word is spoken, or a word is clearly "
-                  "mispronounced (wrong letters, or a wrong vowel that changes the word). Small differences in the stop form of the last "
-                  "word, accent or speed are fine. Return JSON only: {\"ok\": true, \"problem\": \"\"}")
+        # 1.113.1: letter by letter. Ali's long-dub test (4 Dec 2026) still had wrong letters inside correct-looking words.
+        prompt = ("You check an Arabic dub line letter by letter. The script (Modern Standard Arabic, with its vowel marks) is: «"
+                  + clean_text(text) + "». Listen to the audio carefully. ok is false when ANY word of the script is missing, an extra "
+                  "word is spoken, or any letter is wrong, missing or added inside a word (for example ق said as ك or أ, ع dropped, ض said "
+                  "as د, ث said as س or ت, ذ said as ز or د, ظ said as ز, ح said as ه, a shadda not doubled), or a vowel is wrong in a way "
+                  "an Arabic listener would notice. Only the stop form of the very last word, the accent and the speed may differ. When "
+                  "you are not sure, ok is false. Return JSON only: {\"ok\": true, \"problem\": \"\"}")
         payload = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mpeg", "data": aud}}, {"text": prompt}]}],
                    "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 1024,
-                                        "thinkingConfig": {"thinkingLevel": "low"}}}
+                                        "thinkingConfig": {"thinkingLevel": "medium"}}}
         data, _err = gemini_service.call_gemini(gemini_key, payload, timeout=60)
         record_gemini(job_id, data)
         if data is None:
