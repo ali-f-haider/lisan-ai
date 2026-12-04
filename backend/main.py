@@ -10711,10 +10711,45 @@ async def longdub_correction_emotion(job_id: str, body: LongDubCorrectionAction,
     if not row:
         return JSONResponse({"error": "This line is not part of the selected project."}, status_code=409)
     if audio is None or not audio.exists():
-        return JSONResponse({"error": "The original audio is not on the server any more (it is removed after a day without use). Attach the original file again, wait until it says the original audio is recovered, then check the style."}, status_code=409)
+        # the page then cuts the line from the original file opened in its player (it stays on the customer's computer) and sends
+        # only that clip to /corrections/emotion_clip
+        return JSONResponse({"error": "The original audio is not on the server. Open this project with its original file (Choose original file), or attach the original file again, then check the style.",
+                             "code": "no_original_audio"}, status_code=409)
     if row["end"] - row["start"] > 30:
         return JSONResponse({"error": "Split this line before checking its style."}, status_code=400)
     return _emotion_audio_review(job_id, audio, row["start"], row["end"], row.get("emotion"))
+
+
+@app.post("/api/longdub/{job_id}/corrections/emotion_clip")
+async def longdub_correction_emotion_clip(job_id: str, request: Request, segment_id: str = Form(""), clip: UploadFile = File(...)):
+    """1.113.1: "Check from audio" with only the original file opened in the page's player (never uploaded): the page records
+    this one line (at most 30 s) from it and sends only that clip here."""
+    uid, job, err = _ld_job(request, job_id)
+    if err: return err
+    if _rate_limited(request, "emotion_review", 20, 60):
+        return JSONResponse({"error": customer_message(_RATE_LIMIT_MSG)}, status_code=429)
+    row = next((r for r in longdub_edits.rows(job) if r["segment_id"] == segment_id), None)
+    if not row:
+        return JSONResponse({"error": "This line is not part of the selected project."}, status_code=409)
+    if row["end"] - row["start"] > 30:
+        return JSONResponse({"error": "Split this line before checking its style."}, status_code=400)
+    data = await clip.read(3_000_001)
+    if not 500 <= len(data) <= 3_000_000:
+        return JSONResponse({"error": "The line could not be recorded from your file. Please try again."}, status_code=400)
+    import uuid
+    name = uuid.uuid4().hex
+    raw, sample = OUTPUT_DIR / ("style_clip_" + name + ".bin"), OUTPUT_DIR / ("style_clip_" + name + ".mp3")
+    try:
+        raw.write_bytes(data)
+        await asyncio.to_thread(ffmpeg_utils.run_ffmpeg, ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw), "-t", "31", "-vn",
+                                                          "-ar", "16000", "-ac", "1", str(sample)])
+        return await asyncio.to_thread(emotion_review.inspect, job_id, sample, row.get("emotion"), GEMINI_API_KEY)
+    except Exception as ex:
+        print(f"[longdub] style check from a recorded clip failed: {type(ex).__name__}: {ex}")
+        return JSONResponse({"error": "The line could not be checked. Please try again."}, status_code=503)
+    finally:
+        raw.unlink(missing_ok=True)
+        sample.unlink(missing_ok=True)
 
 
 @app.post("/api/longdub/{job_id}/corrections/quote")

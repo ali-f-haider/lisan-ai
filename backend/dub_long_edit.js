@@ -185,16 +185,59 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     } catch(ex) { error(ex); }
     finally { setBusy(false); }
   }
+  /* 1.113.1: when the server has no original audio, "Check from audio" records this one line from the original file opened in the
+     player (it stays on this computer; only the clip of at most 30 s is sent). Web Audio + MediaRecorder: nothing is heard. */
+  function localClipTools() {
+    if (!(listen && listen.url && project && listen.projectId === project.id) || !window.MediaRecorder) return null;
+    var Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return null;
+    var el = document.createElement('video'); el.preload = 'auto'; el.playsInline = true; el.src = listen.url;
+    var ctx = new Ctx(); try { ctx.resume(); } catch (e) {}
+    return {el: el, ctx: ctx};
+  }
+  function closeCtx(ctx) { try { if (ctx && ctx.state !== 'closed') { var p = ctx.close(); if (p && p.catch) p.catch(function () {}); } } catch (e) {} }
+  async function recordLine(tools, start, end) {
+    var el = tools.el, ctx = tools.ctx;
+    try {
+      if (el.readyState < 1) await new Promise(function (ok, bad) { el.onloadedmetadata = ok; el.onerror = function () { bad(new Error(tr('The original file could not be read.', 'تعذّرت قراءة الملف الأصلي.'))); }; });
+      var dest = ctx.createMediaStreamDestination(); ctx.createMediaElementSource(el).connect(dest);
+      var mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].filter(function (m) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m); })[0] || '';
+      var rec = new MediaRecorder(dest.stream, mime ? {mimeType: mime} : undefined), parts = [];
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) parts.push(e.data); };
+      await new Promise(function (ok) { var done = false, fin = function () { if (!done) { done = true; ok(); } }; el.onseeked = fin; el.currentTime = Math.max(0, start); setTimeout(fin, 3000); });
+      var stopped = new Promise(function (ok) { rec.onstop = ok; });
+      rec.start(); await ctx.resume(); await el.play();
+      await new Promise(function (ok) {
+        var timer = setInterval(function () { if (el.currentTime >= end || el.ended) { clearInterval(timer); ok(); } }, 30);
+        setTimeout(function () { clearInterval(timer); ok(); }, Math.max(0, end - start) * 1000 + 5000);
+      });
+      el.pause(); rec.stop(); await stopped;
+      return new Blob(parts, {type: rec.mimeType || mime || 'audio/webm'});
+    } finally { closeCtx(ctx); el.removeAttribute('src'); try { el.load(); } catch (e) {} }
+  }
+  async function styleResult(row, tools) {
+    var response = await fetch('/api/longdub/' + project.id + '/corrections/emotion', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({segment_id: row.segment_id})});
+    var data = await response.json();
+    if (response.ok) return data;
+    if (data.code !== 'no_original_audio' || !tools) throw new Error(data.error || tr('Request failed.', 'تعذّر تنفيذ الطلب.'));
+    notify('info', tr('Listening to this line from the original file you opened…', 'جارٍ الاستماع إلى هذا السطر من الملف الأصلي الذي فتحته…'));
+    var clip = await recordLine(tools, Number(row.start), Number(row.end)), form = new FormData();
+    form.append('segment_id', row.segment_id); form.append('clip', clip, 'line.' + (/mp4/.test(clip.type) ? 'm4a' : /ogg/.test(clip.type) ? 'ogg' : 'webm'));
+    var sent = await fetch('/api/longdub/' + project.id + '/corrections/emotion_clip', {method: 'POST', credentials: 'same-origin', body: form});
+    var answer = await sent.json();
+    if (!sent.ok) throw new Error(answer.error || tr('Request failed.', 'تعذّر تنفيذ الطلب.'));
+    return answer;
+  }
   async function checkStyle(row) {
     if(working) return; setBusy(true);
+    var tools = localClipTools();      // made right at the click, so the browser allows the recording
     try {
-      await save(); var result=await api('/api/longdub/'+project.id+'/corrections/emotion','POST',{segment_id:row.segment_id});
+      await save(); var result=await styleResult(row, tools);
       if(!result.fallback) { notify('info',tr('The style could not be heard clearly in this clip (too short or unclear), so the current style was kept.','لم يتبيّن الأسلوب بوضوح من هذا المقطع (قصير جدًا أو غير واضح)، لذلك أُبقي الأسلوب الحالي.')); return; }
       var style=lang==='ar' ? EMO_AR[result.fallback] || result.fallback : result.fallback;
       var text=tr('Suggested style: ','الأسلوب المقترح: ')+style+(lang==='en' ? '\n'+result.reason : '')+'\n'+tr('Apply this suggestion?','هل تريد تطبيق هذا الاقتراح؟');
       if(await LisanDialog.confirm(text)) { change(row,'emotion',result.fallback); if(row.acting_by==='ai'){row.acting_text='';row.acting_note='';row.acting_by='';} await save(); renderLines(); }
     } catch(ex) { error(ex); }
-    finally { setBusy(false); }
+    finally { if (tools) closeCtx(tools.ctx); setBusy(false); }
   }
   function renderLines() {
     page=Math.max(0,Math.min(page,Math.ceil(state.segments.length/10)-1)); renderPages(); $('lines').replaceChildren();

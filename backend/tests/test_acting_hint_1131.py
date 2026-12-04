@@ -42,8 +42,19 @@ class StyleCheckTests(unittest.TestCase):
         route = main[i:i + 2200]
         self.assertIn("heard = longdub_edits.player_source(job)", route)
         self.assertIn("longdub_service.preview_path(heard)", route)
-        self.assertIn("Attach the original file again, wait until it says the original audio is recovered", route)
+        self.assertIn('"code": "no_original_audio"', route)
         self.assertNotIn("Attach the original file first to check this line's style from audio.", main)
+
+    def test_style_check_from_the_file_opened_in_the_page(self):
+        main = (ROOT / "main.py").read_text(encoding="utf-8")
+        i = main.index('@app.post("/api/longdub/{job_id}/corrections/emotion_clip")')
+        route = main[i:i + 2600]
+        for key in ("clip: UploadFile = File(...)", "await clip.read(3_000_001)", 'row["end"] - row["start"] > 30', "emotion_review.inspect", "raw.unlink(missing_ok=True)"):
+            self.assertIn(key, route)
+        js = (ROOT / "dub_long_edit.js").read_text(encoding="utf-8")
+        for key in ("function localClipTools()", "createMediaStreamDestination", "new MediaRecorder(", "data.code !== 'no_original_audio'",
+                    "'/corrections/emotion_clip'", "var tools = localClipTools();"):
+            self.assertIn(key, js)
 
 
 if __name__ == "__main__":
