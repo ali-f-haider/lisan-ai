@@ -4914,9 +4914,10 @@ def _brief_media(path):
     return "; ".join(out)
 
 
-def _engine_clip(job, src, dub_full, f0, f1, fps, w, h, work, tag, res=None):
+def _engine_clip(job, src, dub_full, f0, f1, fps, w, h, work, tag, res=None, provider=None):
     """Lip-sync one clip. Returns (task_id, None) on success, (task_id, error)
-    on failure. Runs in a worker thread and never touches the job dict."""
+    on failure. Runs in a worker thread and never touches the job dict.
+    provider: None / "wan3" = Alibaba directly (the long dub), "topview" = the same Wan 3.0 through Topview (lip-sync only, 1.115.0)."""
     import lipsync_service
     from config import DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID, DASHSCOPE_REGION
     t0 = float(f0 / fps)
@@ -4953,8 +4954,12 @@ def _engine_clip(job, src, dub_full, f0, f1, fps, w, h, work, tag, res=None):
                 time.sleep(wait)
             try:
                 with _LIPSYNC_SLOTS:
-                    lipsync_service._alibaba_wan3_lipsync(inp, aud, DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID,
-                                                          DASHSCOPE_REGION, raw, prog, job["id"], None, res)
+                    if provider == "topview":
+                        from config import TOPVIEW_API_KEY
+                        lipsync_service._topview_wan3_lipsync(inp, aud, TOPVIEW_API_KEY, raw, prog, job["id"], res)
+                    else:
+                        lipsync_service._alibaba_wan3_lipsync(inp, aud, DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID,
+                                                              DASHSCOPE_REGION, raw, prog, job["id"], None, res)
                 last = None
                 break
             except Exception as ex:

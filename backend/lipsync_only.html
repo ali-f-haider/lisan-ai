@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lisan AI — Lip-sync only</title>
+<link rel="icon" type="image/png" href="/logo.png">
+<link rel="stylesheet" href="/styles.css">
+<style>
+.ls-wrap { max-width: 980px; margin: 0 auto; padding: 0 12px 60px; }
+html[dir="rtl"] .ls-wrap { direction: rtl; }
+.ls-wrap label.ls-lab { display: block; font-weight: 600; margin: 14px 0 6px; }
+.ls-wrap input[type=text], .ls-wrap select { width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--input-bg); color: var(--text); font: inherit; }
+.ls-steps { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--text-muted); }
+.ls-steps li { background: var(--muted-surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; }
+.ls-files { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; }
+@media (max-width: 680px) { .ls-files { grid-template-columns: 1fr; } }
+.ls-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 150px;
+  padding: 18px 14px; border: 2px dashed var(--border); border-radius: 14px; background: var(--muted-surface); color: var(--text); cursor: pointer;
+  text-align: center; transition: border-color .15s, background .15s; }
+.ls-drop:hover, .ls-drop.over { border-color: var(--primary-fg); }
+.ls-drop.has { border-style: solid; border-color: var(--success); }
+.ls-drop.bad { border-color: var(--error); }
+.ls-drop .num { width: 26px; height: 26px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 13px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; }
+.ls-drop .ico { font-size: 28px; line-height: 1; }
+.ls-drop b { font-size: 15px; }
+.ls-drop small { font-size: 12.5px; color: var(--text-muted); }
+.ls-drop .file { font-size: 13px; font-weight: 600; color: var(--success); word-break: break-all; }
+.ls-drop input { display: none; }
+.ls-match { margin-top: 10px; font-size: 13.5px; font-weight: 600; }
+.ls-match.ok { color: var(--success); } .ls-match.bad { color: var(--error); }
+.ls-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+.ls-consent { display: flex !important; gap: 8px; align-items: flex-start; font-weight: 500 !important; margin-top: 14px; font-size: 14px; }
+.ls-consent input { margin-top: 4px; }
+.ls-err { color: var(--error); font-weight: 600; margin-top: 10px; white-space: pre-wrap; }
+.ls-bar { height: 10px; background: var(--muted-surface); border-radius: 6px; overflow: hidden; margin-top: 10px; border: 1px solid var(--border); }
+.ls-bar > div { height: 100%; background: var(--primary); width: 0; transition: width .4s; }
+.ls-quote { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.ls-quote div { background: var(--muted-surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.ls-quote b { display: block; font-size: 20px; }
+.ls-quote small { color: var(--text-muted); font-size: 12.5px; }
+.ls-order { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.ls-order:last-child { border-bottom: none; }
+.ls-order .meta { font-size: 12.5px; color: var(--text-muted); }
+.ls-pill { font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 9px; background: var(--muted-surface); border: 1px solid var(--border); }
+.ls-pill.done { color: var(--success); } .ls-pill.failed { color: var(--error); } .ls-pill.work { color: var(--primary-fg); }
+.btn-plain { background: var(--logout-bg); color: var(--text-muted); border: 1px solid var(--border); }
+.btn-plain:hover { background: var(--logout-hover-bg); }
+.ls-wrap video { width: 100%; max-height: 420px; border-radius: 10px; margin-top: 12px; background: #000; }
+.ls-warn { background: rgba(217, 119, 6, .1); border: 1px solid rgba(217, 119, 6, .45); border-radius: 9px; padding: 8px 10px; margin-top: 10px; font-size: 13.5px; }
+</style>
+<script src="/pwa.js" defer></script><script src="/feedback.js" defer></script>
+</head>
+<body>
+<div id="userBar">
+  <div class="brand-row" style="display:flex;align-items:center;gap:10px;">
+    <img src="/logo.png" style="height:30px;" alt="">
+    <strong id="pageTitle" style="color:#1a237e;">Lisan AI — Lip-sync only</strong>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <button id="langBtn" class="btn-logout" title="Language" onclick="window._toggleLang()">العربية</button>
+    <button id="darkModeBtn" class="btn-logout" title="Toggle dark mode" onclick="window._toggleDarkMode()">🌙</button>
+    <span class="credits-badge" style="display:inline-block;">💰 <span id="creditsNum">–</span> <span id="creditsWord">credits</span></span>
+    <button id="backBtn" class="btn-logout" onclick="location.href='/app'">← Back to App</button>
+    <button id="logoutBtn" class="btn-logout" onclick="try{sessionStorage.removeItem('lisan_notify_log');sessionStorage.removeItem('lisan_notify_log_owner');}catch(e){};fetch('/api/logout',{method:'POST'}).then(function(){location.href='/login'})">Log Out</button>
+  </div>
+</div>
+
+<div id="modeSwitch" data-mode="lipsync"></div>
+<script src="/mode_switch.js"></script>
+
+<div class="ls-wrap">
+  <div class="card hidden" id="offCard"><p id="offText"></p></div>
+
+  <div class="card" id="newCard">
+    <h3 id="newHeading"></h3>
+    <p class="note" id="introText" data-tip-src></p>
+    <p class="note" id="howText" data-tip-src></p>
+    <ul class="ls-steps" id="steps"></ul>
+    <div class="ls-files">
+      <label class="ls-drop" id="dropVideo"><span class="num">1</span><span class="ico">🎬</span><b id="videoTitle"></b><small id="videoHint"></small><span class="file" id="videoFile"></span><input type="file" id="videoInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v"></label>
+      <label class="ls-drop" id="dropAudio"><span class="num">2</span><span class="ico">🎧</span><b id="audioTitle"></b><small id="audioHint"></small><span class="file" id="audioFile"></span><input type="file" id="audioInput" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus"></label>
+    </div>
+    <div class="ls-match hidden" id="match"></div>
+    <label class="ls-lab" for="lsName" id="nameLabel"></label>
+    <input type="text" id="lsName" maxlength="120" autocomplete="off">
+    <label class="ls-lab" for="lsRes" id="resLabel"></label>
+    <select id="lsRes" style="max-width:340px;"></select>
+    <label class="ls-consent"><input type="checkbox" id="lsConsent"><span id="consentText"></span></label>
+    <div class="ls-row"><button class="green" id="btnUpload"></button><span id="freeNote" style="font-size:13px;color:var(--text-muted);"></span></div>
+    <div id="upBox" class="hidden"><div id="upText" style="margin-top:10px;font-weight:600;"></div><div class="ls-bar"><div id="upBar"></div></div></div>
+    <div id="newErr" class="ls-err hidden"></div>
+  </div>
+
+  <div class="card hidden" id="orderCard">
+    <h3 id="orderHeading"></h3>
+    <div id="orderName" style="font-weight:700;"></div>
+    <div id="orderBody"></div>
+    <div id="orderErr" class="ls-err hidden"></div>
+  </div>
+
+  <div class="card" id="listCard">
+    <h3 id="listHeading"></h3>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script src="/dialogs.js"></script>
+<script>
+(function () {
+  function apply(on) {
+    try {
+      document.body.classList.toggle("dark", !!on);
+      localStorage.setItem("lisan_dark_mode", on ? "1" : "0");
+      var db = document.getElementById("darkModeBtn");
+      if (db) db.textContent = on ? "☀️" : "🌙";
+    } catch (e) {}
+  }
+  window._toggleDarkMode = function () { apply(!document.body.classList.contains("dark")); };
+  var saved;
+  try { saved = localStorage.getItem("lisan_dark_mode"); } catch (e) { saved = null; }
+  apply(saved === null || saved === "1");
+})();
+
+var LANG = "en";
+try { LANG = (localStorage.getItem("lisan_lang") === "ar") ? "ar" : "en"; } catch (e) {}
+window._toggleLang = function () {
+  try { localStorage.setItem("lisan_lang", LANG === "ar" ? "en" : "ar"); } catch (e) {}
+  location.reload();
+};
+
+function clock(s) { s = Math.max(0, Math.round(Number(s) || 0)); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (x < 10 ? "0" : "") + x; }
+
+var T = {
+  en: {
+    title: "Lisan AI — Lip-sync only", credits: "credits", back: "← Back to App", logout: "Log Out",
+    newHeading: "👄 Lip-sync only",
+    introText: "Already have a dubbed audio track? Upload your video and the finished track: Lisan moves the lips in your video to match it. Nothing is translated or dubbed again.",
+    howText: "Lisan listens to your audio track and finds where people speak. Only those parts are lip-synced, in pieces of 4 to 15 seconds; everything else keeps the original picture. Parts shorter than 4 seconds also keep the original picture. Your audio track is put under the video exactly as you uploaded it.",
+    steps: ["1 · Your video", "2 · Your finished audio track", "3 · Check the price (free)", "4 · Lip-sync"],
+    videoTitle: "Your video", videoHint: "MP4, MOV, MKV, WEBM or AVI",
+    audioTitle: "Your finished audio track", audioHint: "MP3, WAV, M4A… The whole track as it should sound in the video (voice and background), exactly as long as the video.",
+    choose: "Click or drop a file here",
+    lenMatch: function (v, a) { return "✓ Same length: video " + clock(v) + ", audio " + clock(a) + "."; },
+    lenBad: function (v, a) { return "⚠ The video is " + clock(v) + " and the audio track " + clock(a) + ". They must be the same length (at most 2 seconds apart)."; },
+    nameLabel: "Name (optional)", namePh: "For example: Episode 3, Arabic",
+    resLabel: "Picture quality of the lip-synced parts",
+    resOpt: function (r, c) { return r + " — " + c + " credits per second"; },
+    consent: "I hold the rights to the video and the audio track, and the people shown agree that their lip movements are changed.",
+    btnUpload: "Upload and check the price", freeNote: "Free: you see the price before anything is charged.",
+    needBoth: "Please choose the video and the audio track.", needConsent: "Please confirm that you hold the rights to the video and the audio track.",
+    uploading: function (p) { return "Uploading… " + p + "%"; },
+    orderHeading: "Your lip-sync order",
+    measuring: "Checking your files and finding where people speak… (free)",
+    quoteTitle: "Price", qParts: "parts to lip-sync", qSecs: "seconds of picture", qCredits: "credits", qTime: "minutes of waiting (about)",
+    quoteNote: function (r, ps, sh) { return "At " + r + ": " + ps + " credits per second of lip-synced picture." + (sh ? " " + sh + " short moment(s) under 4 seconds keep the original picture." : ""); },
+    paidRule: "Every part the lip-sync engine delivers is paid. A part the engine cannot make keeps the original picture and its credits are given back.",
+    start: function (c) { return "Start lip-sync — " + c + " credits"; },
+    notEnough: function (c, b) { return "This costs " + c + " credits and you have " + b + ". Buy more credits to start."; },
+    buy: "Buy credits", cancelOrder: "Cancel this order",
+    working: "Lip-syncing. You can close this page: the order goes on, and you find it below when it is ready.",
+    queued: "Waiting for a free place…",
+    done: "✅ Your lip-synced video is ready.", download: "⬇ Download the video",
+    synced: function (a, b) { return a + " of " + b + " parts lip-synced."; },
+    wm: "Free version: the video carries a small Lisan AI logo. Buy credits or subscribe to get it without.",
+    failed: "This order stopped.", again: "New lip-sync",
+    listHeading: "My lip-sync orders", listEmpty: "No lip-sync orders yet.", open: "Open", del: "Delete",
+    delConfirm: "Delete this order and its video? This cannot be undone.",
+    st: { uploading: "Uploading", measuring: "Checking", quoted: "Waiting for you", queued: "Waiting", working: "Lip-syncing", done: "Ready", failed: "Stopped" },
+    off: "Lip-sync is temporarily unavailable. Please check back soon.", netErr: "No connection. Please try again."
+  },
+  ar: {
+    title: "Lisan AI — مزامنة الشفاه فقط", credits: "رصيد", back: "→ العودة إلى التطبيق", logout: "تسجيل الخروج",
+    newHeading: "👄 مزامنة الشفاه فقط",
+    introText: "لديك مسار صوتي مدبلج جاهز؟ ارفع الفيديو والمسار الجاهز، وسيحرّك Lisan الشفاه في الفيديو لتطابقه. لا تُعاد الترجمة ولا الدبلجة.",
+    howText: "يستمع Lisan إلى مسارك الصوتي ويجد المواضع التي يتكلم فيها الأشخاص. تُزامَن الشفاه في هذه الأجزاء فقط، على قطع من 4 إلى 15 ثانية، ويبقى الباقي بالصورة الأصلية. والأجزاء الأقصر من 4 ثوانٍ تبقى بالصورة الأصلية أيضاً. ويوضع مسارك الصوتي تحت الفيديو كما رفعته تماماً.",
+    steps: ["1 · الفيديو", "2 · المسار الصوتي الجاهز", "3 · راجع السعر (مجاناً)", "4 · مزامنة الشفاه"],
+    videoTitle: "الفيديو", videoHint: "MP4 أو MOV أو MKV أو WEBM أو AVI",
+    audioTitle: "المسار الصوتي الجاهز", audioHint: "MP3 أو WAV أو M4A… المسار كاملاً كما يجب أن يُسمع في الفيديو (الصوت والخلفية)، وبطول الفيديو نفسه.",
+    choose: "اضغط أو أفلت ملفاً هنا",
+    lenMatch: function (v, a) { return "✓ الطول نفسه: الفيديو " + clock(v) + "، الصوت " + clock(a) + "."; },
+    lenBad: function (v, a) { return "⚠ الفيديو " + clock(v) + " والمسار الصوتي " + clock(a) + ". يجب أن يكون طولهما واحداً (بفارق ثانيتين على الأكثر)."; },
+    nameLabel: "الاسم (اختياري)", namePh: "مثلاً: الحلقة 3، بالعربية",
+    resLabel: "جودة الصورة في الأجزاء المُزامَنة",
+    resOpt: function (r, c) { return r + " — " + c + " رصيد لكل ثانية"; },
+    consent: "أملك الحقوق في الفيديو والمسار الصوتي، والأشخاص الظاهرون فيه موافقون على تغيير حركة شفاههم.",
+    btnUpload: "ارفع وراجع السعر", freeNote: "مجاناً: ترى السعر قبل أن يُحسب أي شيء.",
+    needBoth: "اختر الفيديو والمسار الصوتي من فضلك.", needConsent: "أكّد من فضلك أنك تملك الحقوق في الفيديو والمسار الصوتي.",
+    uploading: function (p) { return "جارٍ الرفع… " + p + "٪"; },
+    orderHeading: "طلب مزامنة الشفاه",
+    measuring: "جارٍ فحص ملفاتك وإيجاد مواضع الكلام… (مجاناً)",
+    quoteTitle: "السعر", qParts: "أجزاء للمزامنة", qSecs: "ثانية من الصورة", qCredits: "رصيد", qTime: "دقائق انتظار (تقريباً)",
+    quoteNote: function (r, ps, sh) { return "بجودة " + r + ": " + ps + " رصيد لكل ثانية من الصورة المُزامَنة." + (sh ? " " + sh + " لحظة قصيرة أقل من 4 ثوانٍ تبقى بالصورة الأصلية." : ""); },
+    paidRule: "كل جزء يُسلّمه محرّك المزامنة يُحسب. والجزء الذي لا يستطيع المحرّك صنعه يبقى بالصورة الأصلية ويُردّ رصيده.",
+    start: function (c) { return "ابدأ المزامنة — " + c + " رصيد"; },
+    notEnough: function (c, b) { return "التكلفة " + c + " رصيد ولديك " + b + ". اشترِ رصيداً للبدء."; },
+    buy: "شراء رصيد", cancelOrder: "إلغاء هذا الطلب",
+    working: "جارٍ مزامنة الشفاه. يمكنك إغلاق هذه الصفحة: يستمر الطلب، وتجده في الأسفل عندما يجهز.",
+    queued: "في انتظار مكان متاح…",
+    done: "✅ الفيديو بالشفاه المُزامَنة جاهز.", download: "⬇ تنزيل الفيديو",
+    synced: function (a, b) { return "تمت مزامنة " + a + " من " + b + " أجزاء."; },
+    wm: "النسخة المجانية: يحمل الفيديو شعار Lisan AI صغيراً. اشترِ رصيداً أو اشترك للحصول عليه بدونه.",
+    failed: "توقف هذا الطلب.", again: "مزامنة جديدة",
+    listHeading: "طلبات مزامنة الشفاه", listEmpty: "لا توجد طلبات بعد.", open: "فتح", del: "حذف",
+    delConfirm: "حذف هذا الطلب والفيديو الخاص به؟ لا يمكن التراجع عن ذلك.",
+    st: { uploading: "جارٍ الرفع", measuring: "جارٍ الفحص", quoted: "بانتظارك", queued: "في الانتظار", working: "جارٍ المزامنة", done: "جاهز", failed: "متوقف" },
+    off: "مزامنة الشفاه غير متاحة مؤقتاً. عد لاحقاً من فضلك.", netErr: "لا يوجد اتصال. حاول مرة أخرى."
+  }
+}[LANG];
+
+function $(id) { return document.getElementById(id); }
+function show(el, on) { el.classList.toggle("hidden", !on); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function alertMsg(m) { if (window.LisanDialog && LisanDialog.alert) return LisanDialog.alert(m); alert(m); return Promise.resolve(); }
+function confirmMsg(m, danger) { if (window.LisanDialog && LisanDialog.confirm) return LisanDialog.confirm(m, { danger: !!danger }); return Promise.resolve(confirm(m)); }
+function api(method, url, body) {
+  var init = { method: method, headers: {} };
+  if (body !== undefined && body !== null) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
+  return fetch(url, init).then(function (r) {
+    if (r.status === 401) { location.href = "/login"; return new Promise(function () {}); }
+    return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, data: d || {} }; });
+  }, function () { return { ok: false, status: 0, data: { error: T.netErr } }; });
+}
+
+var cfg = null, files = { video: null, audio: null }, lens = { video: 0, audio: 0 }, order = null, poll = null;
+
+function applyText() {
+  document.documentElement.lang = LANG; document.documentElement.dir = LANG === "ar" ? "rtl" : "ltr";
+  document.title = T.title; $("pageTitle").textContent = T.title;
+  $("langBtn").textContent = LANG === "ar" ? "English" : "العربية";
+  $("creditsWord").textContent = T.credits; $("backBtn").textContent = T.back; $("logoutBtn").textContent = T.logout;
+  $("newHeading").textContent = T.newHeading; $("introText").textContent = T.introText; $("howText").textContent = T.howText;
+  $("steps").innerHTML = T.steps.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("");
+  $("videoTitle").textContent = T.videoTitle; $("videoHint").textContent = T.videoHint;
+  $("audioTitle").textContent = T.audioTitle; $("audioHint").textContent = T.audioHint;
+  $("videoFile").textContent = T.choose; $("audioFile").textContent = T.choose;
+  $("nameLabel").textContent = T.nameLabel; $("lsName").placeholder = T.namePh; $("resLabel").textContent = T.resLabel;
+  $("consentText").textContent = T.consent; $("btnUpload").textContent = T.btnUpload; $("freeNote").textContent = T.freeNote;
+  $("orderHeading").textContent = T.orderHeading; $("listHeading").textContent = T.listHeading; $("offText").textContent = T.off;
+}
+
+// ---------------------------------------------------------------- choosing the two files
+function readLength(file, kind) {
+  return new Promise(function (resolve) {
+    var url = URL.createObjectURL(file), el = document.createElement(kind === "video" ? "video" : "audio"), done = false;
+    function fin(v) { if (done) return; done = true; URL.revokeObjectURL(url); resolve(v); }
+    el.preload = "metadata"; el.onloadedmetadata = function () { fin(isFinite(el.duration) ? el.duration : 0); }; el.onerror = function () { fin(0); };
+    setTimeout(function () { fin(0); }, 10000); el.src = url;
+  });
+}
+function pick(which, file) {
+  if (!file) return;
+  files[which] = file; lens[which] = 0;
+  var box = which === "video" ? $("dropVideo") : $("dropAudio");
+  box.classList.add("has"); (which === "video" ? $("videoFile") : $("audioFile")).textContent = file.name;
+  if (which === "video" && !$("lsName").value.trim()) $("lsName").value = file.name.replace(/\.[^.]+$/, "").slice(0, 120);
+  readLength(file, which).then(function (len) { lens[which] = len; showMatch(); });
+}
+function showMatch() {
+  var m = $("match"), v = lens.video, a = lens.audio;
+  $("dropVideo").classList.remove("bad"); $("dropAudio").classList.remove("bad");
+  if (!v || !a) { show(m, false); return; }
+  var ok = Math.abs(v - a) <= 2;
+  m.className = "ls-match " + (ok ? "ok" : "bad"); m.textContent = ok ? T.lenMatch(v, a) : T.lenBad(v, a);
+  if (!ok) $("dropAudio").classList.add("bad");
+}
+["video", "audio"].forEach(function (which) {
+  var box = which === "video" ? $("dropVideo") : $("dropAudio"), input = which === "video" ? $("videoInput") : $("audioInput");
+  input.onchange = function () { pick(which, input.files[0]); };
+  ["dragenter", "dragover"].forEach(function (n) { box.addEventListener(n, function (e) { e.preventDefault(); box.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (n) { box.addEventListener(n, function () { box.classList.remove("over"); }); });
+  box.addEventListener("drop", function (e) { e.preventDefault(); pick(which, e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); });
+});
+
+// ---------------------------------------------------------------- upload
+function err(where, msg) { var e = $(where); e.textContent = msg || ""; show(e, !!msg); }
+function sendChunks(id, which, file, chunk, done, total) {
+  var n = Math.ceil(file.size / chunk), i = 0;
+  function next() {
+    if (i >= n) return Promise.resolve();
+    var at = i * chunk, body = file.slice(at, Math.min(file.size, at + chunk)), tries = 0;
+    function put() {
+      return fetch("/api/lipsync_only/" + id + "/chunk?which=" + which + "&index=" + i, { method: "PUT", body: body }).then(function (r) {
+        if (r.ok) return;
+        return r.json().catch(function () { return {}; }).then(function (d) { throw new Error(d.error || T.netErr); });
+      }).catch(function (e) { if (++tries < 4) return new Promise(function (ok) { setTimeout(ok, 1500 * tries); }).then(put); throw e; });
+    }
+    return put().then(function () { i++; done.n++; var p = Math.round(100 * done.n / total); $("upBar").style.width = p + "%"; $("upText").textContent = T.uploading(p); return next(); });
+  }
+  return next();
+}
+$("btnUpload").onclick = function () {
+  err("newErr", "");
+  if (!files.video || !files.audio) { err("newErr", T.needBoth); return; }
+  if (!$("lsConsent").checked) { err("newErr", T.needConsent); return; }
+  if (lens.video && lens.audio && Math.abs(lens.video - lens.audio) > 2) { err("newErr", T.lenBad(lens.video, lens.audio)); return; }
+  var btn = $("btnUpload"); btn.disabled = true;
+  api("POST", "/api/lipsync_only", { video_name: files.video.name, video_size: files.video.size, audio_name: files.audio.name, audio_size: files.audio.size,
+    name: $("lsName").value, resolution: $("lsRes").value, consent: true }).then(function (r) {
+    if (!r.ok) throw new Error(r.data.error || T.netErr);
+    var o = r.data, chunk = o.chunk_bytes, total = (o.chunks.video || 0) + (o.chunks.audio || 0), done = { n: 0 };
+    show($("upBox"), true); $("upBar").style.width = "0"; $("upText").textContent = T.uploading(0);
+    return sendChunks(o.id, "video", files.video, chunk, done, total).then(function () { return sendChunks(o.id, "audio", files.audio, chunk, done, total); })
+      .then(function () { return api("POST", "/api/lipsync_only/" + o.id + "/uploaded"); })
+      .then(function (u) { if (!u.ok) throw new Error(u.data.error || T.netErr); resetForm(); openOrder(u.data); loadList(); });
+  }).catch(function (e) { err("newErr", e.message || String(e)); }).then(function () { btn.disabled = false; show($("upBox"), false); });
+};
+function resetForm() {
+  files = { video: null, audio: null }; lens = { video: 0, audio: 0 }; $("videoInput").value = ""; $("audioInput").value = ""; $("lsName").value = "";
+  $("dropVideo").className = "ls-drop"; $("dropAudio").className = "ls-drop"; $("videoFile").textContent = T.choose; $("audioFile").textContent = T.choose; show($("match"), false);
+}
+
+// ---------------------------------------------------------------- the order
+function openOrder(o) {
+  order = o; show($("orderCard"), true); $("orderName").textContent = o.name || ""; err("orderErr", ""); render();
+  try { localStorage.setItem("lisan_lipsync_open", o.id); } catch (e) {}
+  if (["measuring", "queued", "working", "uploading"].indexOf(o.status) > -1) startPoll(); else stopPoll();
+}
+function render() {
+  var o = order, b = $("orderBody"), h = "";
+  if (o.status === "measuring" || o.status === "uploading") {
+    h = "<p>" + esc(T.measuring) + "</p><div class='ls-bar'><div style='width:" + (o.percent || 5) + "%'></div></div>";
+  } else if (o.status === "quoted" && o.quote) {
+    var q = o.quote;
+    h = "<div class='ls-quote'><div><b>" + q.n + "</b><small>" + esc(T.qParts) + "</small></div><div><b>" + q.seconds + "</b><small>" + esc(T.qSecs) + "</small></div>" +
+        "<div><b>" + q.credits + "</b><small>" + esc(T.qCredits) + "</small></div><div><b><bdi dir='ltr'>" + q.time_min + "–" + q.time_max + "</bdi></b><small>" + esc(T.qTime) + "</small></div></div>" +
+        "<p class='note'>" + esc(T.quoteNote(o.resolution, q.per_sec, q.short)) + "</p><p class='note'>" + esc(T.paidRule) + "</p>" +
+        (cfg && cfg.watermark ? "<p class='note'>" + esc(T.wm) + "</p>" : "");
+    var bal = cfg && cfg.credits != null ? cfg.credits : null;
+    if (bal != null && bal < q.credits) h += "<div class='ls-warn'>" + esc(T.notEnough(q.credits, bal)) + " <a href='/pricing'>" + esc(T.buy) + "</a></div>";
+    h += "<div class='ls-row'><button class='green' id='btnStart'>" + esc(T.start(q.credits)) + "</button><button class='btn-plain' id='btnCancel'>" + esc(T.cancelOrder) + "</button></div>";
+  } else if (o.status === "queued" || o.status === "working") {
+    h = "<p>" + esc(o.status === "queued" ? T.queued : T.working) + "</p><div class='ls-bar'><div style='width:" + (o.percent || 2) + "%'></div></div>" +
+        "<p class='note'>" + esc(o.message || "") + "</p>";
+  } else if (o.status === "done" && o.result) {
+    var url = "/api/lipsync_only/" + o.id + "/download";
+    h = "<p style='font-weight:700;'>" + esc(T.done) + "</p><p class='note'>" + esc(T.synced(o.result.synced, o.result.clips)) + "</p>" +
+        (o.warnings || []).map(function (w) { return "<div class='ls-warn'>" + esc(w) + "</div>"; }).join("") +
+        "<video controls preload='metadata' src='" + url + "'></video><div class='ls-row'><button class='green' id='btnDl'>" + esc(T.download) + "</button>" +
+        "<button class='btn-plain' id='btnAgain'>" + esc(T.again) + "</button></div>";
+  } else if (o.status === "failed") {
+    h = "<p style='font-weight:700;color:var(--error);'>" + esc(T.failed) + "</p><p>" + esc(o.error || o.message || "") + "</p>" +
+        "<div class='ls-row'><button class='btn-plain' id='btnAgain'>" + esc(T.again) + "</button></div>";
+  }
+  b.innerHTML = h;
+  if ($("btnStart")) $("btnStart").onclick = function () {
+    var btn = $("btnStart"); btn.disabled = true; err("orderErr", "");
+    api("POST", "/api/lipsync_only/" + o.id + "/start", { credits: o.quote.credits }).then(function (r) {
+      if (!r.ok) { err("orderErr", r.data.error || T.netErr); btn.disabled = false; return; }
+      refreshCredits(); openOrder(r.data); loadList();
+    });
+  };
+  if ($("btnDl")) $("btnDl").onclick = function () { location.href = "/api/lipsync_only/" + o.id + "/download"; };
+  if ($("btnCancel")) $("btnCancel").onclick = function () { removeOrder(o.id); };
+  if ($("btnAgain")) $("btnAgain").onclick = function () { show($("orderCard"), false); order = null; try { localStorage.removeItem("lisan_lipsync_open"); } catch (e) {} window.scrollTo({ top: 0, behavior: "smooth" }); };
+}
+function startPoll() {
+  stopPoll();
+  poll = setInterval(function () {
+    if (!order) return stopPoll();
+    api("GET", "/api/lipsync_only/" + order.id).then(function (r) {
+      if (!r.ok) return;
+      var before = order.status; order = r.data; render();
+      if (["measuring", "queued", "working", "uploading"].indexOf(order.status) < 0) { stopPoll(); loadList(); refreshCredits(); }
+      else if (before !== order.status) loadList();
+    });
+  }, 3000);
+}
+function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
+function removeOrder(id) {
+  confirmMsg(T.delConfirm, true).then(function (yes) {
+    if (!yes) return;
+    api("DELETE", "/api/lipsync_only/" + id).then(function (r) {
+      if (!r.ok) { alertMsg(r.data.error || T.netErr); return; }
+      if (order && order.id === id) { show($("orderCard"), false); order = null; stopPoll(); }
+      loadList();
+    });
+  });
+}
+
+// ---------------------------------------------------------------- list
+function loadList() {
+  return api("GET", "/api/lipsync_only").then(function (r) {
+    if (!r.ok) return;
+    cfg = r.data; $("creditsNum").textContent = cfg.credits != null ? cfg.credits : "–";
+    var l = $("list"), orders = cfg.orders || [];
+    if (!orders.length) { l.innerHTML = "<p class='note'>" + esc(T.listEmpty) + "</p>"; return; }
+    l.innerHTML = orders.map(function (o) {
+      var cls = o.status === "done" ? "done" : o.status === "failed" ? "failed" : "work";
+      var when = o.created ? new Date(o.created * 1000).toLocaleString(LANG === "ar" ? "ar" : undefined) : "";
+      return "<div class='ls-order'><div><b>" + esc(o.name) + "</b> <span class='ls-pill " + cls + "'>" + esc(T.st[o.status] || o.status) + "</span>" +
+             "<div class='meta'>" + esc(when) + (o.duration ? " · " + clock(o.duration) : "") + (o.quote ? " · " + o.quote.credits + " " + esc(T.credits) : "") + "</div></div>" +
+             "<div class='ls-row' style='margin-top:0;'><button class='btn-plain' data-open='" + o.id + "'>" + esc(T.open) + "</button>" +
+             (["queued", "working", "measuring"].indexOf(o.status) < 0 ? "<button class='btn-plain' data-del='" + o.id + "'>" + esc(T.del) + "</button>" : "") + "</div></div>";
+    }).join("");
+    l.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { var o = orders.find(function (x) { return x.id === b.dataset.open; }); if (o) { openOrder(o); $("orderCard").scrollIntoView({ behavior: "smooth" }); } }; });
+    l.querySelectorAll("[data-del]").forEach(function (b) { b.onclick = function () { removeOrder(b.dataset.del); }; });
+  });
+}
+function refreshCredits() { loadList(); }
+
+// ---------------------------------------------------------------- start
+applyText();
+loadList().then(function () {
+  if (!cfg) return;
+  if (!cfg.available) { show($("offCard"), true); show($("newCard"), false); }
+  var rates = cfg.rates || {}, opts = ["480P", "720P", "1080P"].filter(function (r) { return rates[r] != null; });
+  $("lsRes").innerHTML = opts.map(function (r) { return "<option value='" + r + "'" + (r === "720P" ? " selected" : "") + ">" + esc(T.resOpt(r.replace("P", "p"), rates[r])) + "</option>"; }).join("");
+  var last = null;
+  try { last = localStorage.getItem("lisan_lipsync_open"); } catch (e) {}
+  var o = (cfg.orders || []).find(function (x) { return x.id === last; });
+  if (o) openOrder(o);
+});
+</script>
+</body>
+</html>

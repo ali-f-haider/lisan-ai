@@ -1,4 +1,4 @@
-/* Lisan AI: the "Short dub | Long dub | From text" switch under the top bar of the app, the Long dub page and Text to voice.
+/* Lisan AI: the "Short dub | Long dub | From text | Lip-sync only" switch under the top bar of the app, the Long dub page and Text to voice.
  *
  * A page puts <div id="modeSwitch" data-mode="short"></div> (or data-mode="full" / "text") under its top bar and loads this file.
  * The numbers in the captions come from /api/limits, the same ones the server enforces, so the switch can never promise
@@ -11,7 +11,7 @@
   if (!host) return;
 
   var mode = host.getAttribute("data-mode");
-  if (mode !== "full" && mode !== "text") mode = "short";
+  if (mode !== "full" && mode !== "text" && mode !== "lipsync") mode = "short";
   var limits = null;
 
   function lang() {
@@ -61,7 +61,8 @@
     host.innerHTML =
       tab("short", "/app", "⚡", l === "ar" ? "دبلجة قصيرة" : "Short dub", shortCaption(l)) +
       tab("full", "/dub-long", "🎞️", l === "ar" ? "دبلجة طويلة" : "Long dub", fullCaption(l)) +
-      tab("text", "/text-voice", "📝", l === "ar" ? "من نص" : "From text", l === "ar" ? "نص إلى صوت عربي" : "Script to Arabic voice");
+      tab("text", "/text-voice", "📝", l === "ar" ? "من نص" : "From text", l === "ar" ? "نص إلى صوت عربي" : "Script to Arabic voice") +
+      tab("lipsync", "/lipsync", "👄", l === "ar" ? "مزامنة الشفاه فقط" : "Lip-sync only", l === "ar" ? "فيديوك + صوتك المدبلج" : "Your video + your dubbed audio");
   }
 
   render();

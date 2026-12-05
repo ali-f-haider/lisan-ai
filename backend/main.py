@@ -69,6 +69,7 @@ import emotion_review
 import acting_direction
 import seed_acting
 import short_design
+import lipsync_only
 from media_paths import resolve_job_audio, find_job_video, job_background_audio
 from shortdub_paths import line_audio_path, begin_operation, finish_operation, operation_active
 from shortdub_billing import studio_quote, debit_confirmed
@@ -5983,6 +5984,8 @@ def _ld_pricing():
         # lip-sync: same per-second price as Step 7, and its own length limit
         "lipsync_per_sec": _num(cfg.get("lipsyncCreditsPerSec"), 40),
         "lipsync_max_min": _num(cfg.get("longDubLipsyncMaxMin"), 3),
+        # the admin's lip-sync provider (Lip-Sync tab): lip-sync only uses it for its clips (1.115.0)
+        "lipsync_provider": cfg.get("lipsyncProvider") if cfg.get("lipsyncProvider") in ("topview", "wan3") else "wan3",
         # music repair (music_fill.py): credits per hole in the kept music that the AI model fills; only holes really filled are charged
         "music_fill_credits": int(_num(cfg.get("musicFillCredits"), os.environ.get("MUSIC_FILL_CREDITS", 10) or 10)),
     }
@@ -6711,6 +6714,139 @@ def long_set_speaker_merge(job_id: str, body: dict, request: Request):
     return customer_payload(longdub_service.public_view(job))
 
 
+# ===== Lip-sync only (1.115.0, lipsync_only.py): a video and its finished dubbed audio track, the lips moved to the track =====
+@app.get("/lipsync")
+def lipsync_only_page():
+    html = (BASE_DIR / "lipsync_only.html").read_text(encoding="utf-8")
+    if (_get_pricing_config().get("uiStyle") or "classic") == "new":
+        html = html.replace("<body>", '<body class="ui-new">', 1)
+    return HTMLResponse(html, headers=_NO_CACHE_HEADERS)
+
+
+def _ls_job(request: Request, job_id: str):
+    uid = _current_uid(request)
+    if not uid:
+        return None, None, JSONResponse({"error": "Please log in to continue."}, status_code=401)
+    job = lipsync_only.load(job_id)
+    if not job or job.get("uid") != uid:
+        return uid, None, JSONResponse({"error": "We couldn't find that order."}, status_code=404)
+    return uid, job, None
+
+
+@app.get("/api/lipsync_only")
+def lipsync_only_list(request: Request):
+    uid = _current_uid(request)
+    if not uid:
+        return JSONResponse({"error": "Please log in to continue."}, status_code=401)
+    p = _ld_pricing()
+    return {"orders": lipsync_only.list_for(uid), "available": lipsync_only.available() and bool(LIPSYNC_ENABLED),
+            "credits": get_credits(uid), "rates": lipsync_rates(p["lipsync_per_sec"]), "max_min": p["max_min"],
+            "watermark": bool(_wm_needed(uid)), "chunk_bytes": lipsync_only.CHUNK,
+            "max_video_mb": lipsync_only.MAX_VIDEO_BYTES // 1048576, "max_audio_mb": lipsync_only.MAX_AUDIO_BYTES // 1048576}
+
+
+class LipsyncOnlyNew(BaseModel):
+    video_name: str
+    video_size: int
+    audio_name: str
+    audio_size: int
+    name: str = ""
+    resolution: str = "720P"
+    consent: bool = False
+
+
+@app.post("/api/lipsync_only")
+def lipsync_only_new(body: LipsyncOnlyNew, request: Request):
+    uid = _current_uid(request)
+    if not uid:
+        return JSONResponse({"error": "Please log in to continue."}, status_code=401)
+    if not body.consent:
+        return JSONResponse({"error": "Please confirm that you hold the rights to the video and the audio track."}, status_code=400)
+    if not (lipsync_only.available() and LIPSYNC_ENABLED):
+        return JSONResponse({"error": "Lip-sync is temporarily unavailable. Please check back soon."}, status_code=503)
+    if _rate_limited(request, "lipsync_only_new", 10, 3600):
+        return JSONResponse({"error": customer_message(_RATE_LIMIT_MSG)}, status_code=429)
+    job, error = lipsync_only.create(uid, body.video_name, body.video_size, body.audio_name, body.audio_size, body.name, body.resolution)
+    if error:
+        return JSONResponse({"error": customer_message(error[0])}, status_code=error[1])
+    return lipsync_only.public(job)
+
+
+@app.put("/api/lipsync_only/{job_id}/chunk")
+async def lipsync_only_chunk(job_id: str, which: str, index: int, request: Request):
+    uid, job, err = _ls_job(request, job_id)
+    if err: return err
+    try:
+        clen = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        clen = 0
+    if clen > lipsync_only.CHUNK + 4096:
+        return JSONResponse({"error": "The upload was interrupted. Please try again."}, status_code=413)
+    try:
+        data = await request.body()
+    except ClientDisconnect:
+        return JSONResponse({"error": "The upload was interrupted. Please try again."}, status_code=400)
+    ok, msg = await asyncio.to_thread(lipsync_only.write_chunk, job, which, index, data)
+    if not ok:
+        return JSONResponse({"error": customer_message(msg)}, status_code=400)
+    return {"ok": True}
+
+
+@app.post("/api/lipsync_only/{job_id}/uploaded")
+def lipsync_only_uploaded(job_id: str, request: Request):
+    uid, job, err = _ls_job(request, job_id)
+    if err: return err
+    ok, error = lipsync_only.finish_upload(lipsync_only.load(job_id) or job)
+    if not ok:
+        return JSONResponse({"error": customer_message(error[0])}, status_code=error[1])
+    return lipsync_only.public(lipsync_only.load(job_id))
+
+
+@app.get("/api/lipsync_only/{job_id}")
+def lipsync_only_get(job_id: str, request: Request):
+    uid, job, err = _ls_job(request, job_id)
+    if err: return err
+    return lipsync_only.public(job)
+
+
+class LipsyncOnlyStart(BaseModel):
+    credits: int
+
+
+@app.post("/api/lipsync_only/{job_id}/start")
+def lipsync_only_start(job_id: str, body: LipsyncOnlyStart, request: Request):
+    uid, job, err = _ls_job(request, job_id)
+    if err: return err
+    if not (lipsync_only.available() and LIPSYNC_ENABLED):
+        return JSONResponse({"error": "Lip-sync is temporarily unavailable. Please check back soon."}, status_code=503)
+    ok, error = lipsync_only.confirm(job, body.credits)
+    if not ok:
+        return JSONResponse({"error": customer_message(error[0])}, status_code=error[1])
+    return lipsync_only.public(lipsync_only.load(job_id))
+
+
+@app.get("/api/lipsync_only/{job_id}/download")
+def lipsync_only_download(job_id: str, request: Request):
+    uid, job, err = _ls_job(request, job_id)
+    if err: return err
+    res = job.get("result") or {}
+    path = OUTPUT_DIR / str(res.get("file") or "")
+    if job.get("status") != "done" or not res.get("file") or not path.exists():
+        return JSONResponse({"error": "This video is not available any more."}, status_code=404)
+    safe = _re_sec.sub(r"[^\w\- ]+", "", job.get("name") or "lipsync").strip() or "lipsync"
+    return FileResponse(path, media_type="video/mp4", filename=f"{safe}_lipsync.mp4")
+
+
+@app.delete("/api/lipsync_only/{job_id}")
+def lipsync_only_delete(job_id: str, request: Request):
+    uid, job, err = _ls_job(request, job_id)
+    if err: return err
+    ok, error = lipsync_only.delete(job)
+    if not ok:
+        return JSONResponse({"error": customer_message(error[0])}, status_code=error[1])
+    return {"ok": True}
+
+
 @app.put("/api/longdub/{job_id}/chunk")
 async def longdub_chunk(job_id: str, index: int, request: Request):
     uid, job, err = _ld_job(request, job_id)
@@ -7413,6 +7549,15 @@ def _ld_startup():
         longdub_service.start_housekeeping()
     except Exception as _ld_ex:
         print(f"[longdub] startup error: {_ld_ex}")
+    try:
+        lipsync_only.resume()           # 1.115.0: lip-sync-only orders interrupted by a restart carry on
+        def _ls_house():
+            while True:
+                lipsync_only.housekeeping()
+                time.sleep(6 * 3600)
+        threading.Thread(target=_ls_house, daemon=True, name="lipsync-only-housekeeping").start()
+    except Exception as _ls_ex:
+        print(f"[lipsync-only] startup error: {_ls_ex}")
 
 
 # Resume interrupted long jobs a little after start-up so the app is fully up
