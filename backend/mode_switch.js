@@ -45,9 +45,9 @@
     return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
   }
 
-  function tab(key, href, icon, title, caption) {
+  function tab(key, href, icon, title, caption, badge) {
     var inner = '<span class="ms-ico" aria-hidden="true">' + icon + '</span>' +
-      '<span class="ms-txt"><b>' + esc(title) + '</b><small>' + esc(caption) + '</small></span>';
+      '<span class="ms-txt"><b>' + esc(title) + (badge ? ' <span class="ms-alpha">' + esc(badge) + '</span>' : '') + '</b><small>' + esc(caption) + '</small></span>';
     if (key === mode) return '<div class="ms-tab on" data-mode="' + key + '" aria-current="page">' + inner + '</div>';
     return '<a class="ms-tab" data-mode="' + key + '" href="' + href + '">' + inner + '</a>';
   }
@@ -62,7 +62,7 @@
       tab("short", "/app", "⚡", l === "ar" ? "دبلجة قصيرة" : "Short dub", shortCaption(l)) +
       tab("full", "/dub-long", "🎞️", l === "ar" ? "دبلجة طويلة" : "Long dub", fullCaption(l)) +
       tab("text", "/text-voice", "📝", l === "ar" ? "من نص" : "From text", l === "ar" ? "نص إلى صوت عربي" : "Script to Arabic voice") +
-      tab("lipsync", "/lipsync", "👄", l === "ar" ? "مزامنة الشفاه فقط" : "Lip-sync only", l === "ar" ? "فيديوك + صوتك المدبلج" : "Your video + your dubbed audio");
+      tab("lipsync", "/lipsync", "👄", l === "ar" ? "مزامنة الشفاه فقط" : "Lip-sync only", l === "ar" ? "فيديوك + صوتك المدبلج" : "Your video + your dubbed audio", "ALPHA");
   }
 
   render();

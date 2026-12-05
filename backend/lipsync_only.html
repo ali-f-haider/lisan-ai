@@ -78,6 +78,7 @@ html[dir="rtl"] .ls-wrap { direction: rtl; }
     <h3 id="newHeading"></h3>
     <p class="note" id="introText" data-tip-src></p>
     <p class="note" id="howText" data-tip-src></p>
+    <p class="note" id="alphaNote" style="background:#fef3c7;border:1px solid #fbbf24;color:#92400e;border-radius:8px;padding:8px 10px;font-size:12.5px;"></p>
     <ul class="ls-steps" id="steps"></ul>
     <div class="ls-files">
       <label class="ls-drop" id="dropVideo"><span class="num">1</span><span class="ico">🎬</span><b id="videoTitle"></b><small id="videoHint"></small><span class="file" id="videoFile"></span><input type="file" id="videoInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v"></label>
@@ -139,6 +140,7 @@ var T = {
     title: "Lisan AI — Lip-sync only", credits: "credits", back: "← Back to App", logout: "Log Out",
     newHeading: "👄 Lip-sync only",
     introText: "Already have a dubbed audio track? Upload your video and the finished track: Lisan moves the lips in your video to match it. Nothing is translated or dubbed again.",
+    alphaNote: "Alpha version: lip-sync is still being tested. The picture may sometimes look unnatural around the mouth or where a lip-synced part meets the original picture.",
     howText: "Lisan listens to your audio track and finds where people speak. Only those parts are lip-synced, in pieces of 4 to 15 seconds; everything else keeps the original picture. Parts shorter than 4 seconds also keep the original picture. Your audio track is put under the video exactly as you uploaded it.",
     steps: ["1 · Your video", "2 · Your finished audio track", "3 · Check the price (free)", "4 · Lip-sync"],
     videoTitle: "Your video", videoHint: "MP4, MOV, MKV, WEBM or AVI",
@@ -176,6 +178,7 @@ var T = {
     title: "Lisan AI — مزامنة الشفاه فقط", credits: "رصيد", back: "→ العودة إلى التطبيق", logout: "تسجيل الخروج",
     newHeading: "👄 مزامنة الشفاه فقط",
     introText: "لديك مسار صوتي مدبلج جاهز؟ ارفع الفيديو والمسار الجاهز، وسيحرّك Lisan الشفاه في الفيديو لتطابقه. لا تُعاد الترجمة ولا الدبلجة.",
+    alphaNote: "نسخة تجريبية (Alpha): مزامنة الشفاه ما زالت قيد التجربة. قد تبدو الصورة أحياناً غير طبيعية حول الفم أو حيث يلتقي جزء مُزامَن بالصورة الأصلية.",
     howText: "يستمع Lisan إلى مسارك الصوتي ويجد المواضع التي يتكلم فيها الأشخاص. تُزامَن الشفاه في هذه الأجزاء فقط، على قطع من 4 إلى 15 ثانية، ويبقى الباقي بالصورة الأصلية. والأجزاء الأقصر من 4 ثوانٍ تبقى بالصورة الأصلية أيضاً. ويوضع مسارك الصوتي تحت الفيديو كما رفعته تماماً.",
     steps: ["1 · الفيديو", "2 · المسار الصوتي الجاهز", "3 · راجع السعر (مجاناً)", "4 · مزامنة الشفاه"],
     videoTitle: "الفيديو", videoHint: "MP4 أو MOV أو MKV أو WEBM أو AVI",
@@ -232,7 +235,11 @@ function applyText() {
   document.title = T.title; $("pageTitle").textContent = T.title;
   $("langBtn").textContent = LANG === "ar" ? "English" : "العربية";
   $("creditsWord").textContent = T.credits; $("backBtn").textContent = T.back; $("logoutBtn").textContent = T.logout;
-  $("newHeading").textContent = T.newHeading; $("introText").textContent = T.introText; $("howText").textContent = T.howText;
+  $("newHeading").textContent = T.newHeading;
+  var alpha = document.createElement("span"); alpha.className = "alpha-badge"; alpha.textContent = "ALPHA";
+  alpha.style.cssText = "background:#f59e0b;color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;letter-spacing:.5px;margin-inline-start:6px;vertical-align:middle;";
+  $("newHeading").appendChild(alpha);
+  $("introText").textContent = T.introText; $("howText").textContent = T.howText; $("alphaNote").textContent = "⚠️ " + T.alphaNote;
   $("steps").innerHTML = T.steps.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("");
   $("videoTitle").textContent = T.videoTitle; $("videoHint").textContent = T.videoHint;
   $("audioTitle").textContent = T.audioTitle; $("audioHint").textContent = T.audioHint;

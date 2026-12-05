@@ -1094,6 +1094,8 @@ body button.tl-play:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(99
 .mode-switch .ms-txt { display: flex; flex-direction: column; min-width: 0; }
 .mode-switch .ms-txt b { font-size: 15px; font-weight: 700; }
 .mode-switch .ms-txt small { font-size: 12px; font-weight: 500; opacity: 0.85; }
+/* the ALPHA badge of a tab still being tested (Lip-sync only, 1.115.1): the same amber badge as the short dub's lip-sync step */
+.mode-switch .ms-alpha { display: inline-block; vertical-align: middle; margin-inline-start: 4px; background: #f59e0b; color: #fff; font-size: 9.5px; font-weight: 700; letter-spacing: .5px; padding: 1px 5px; border-radius: 4px; line-height: 1.4; }
 /* four tabs since 1.115.0 (Lip-sync only): on a narrow screen only the icon and the name */
 @media (max-width: 700px) {
     .mode-switch .ms-tab { padding: 8px 8px; gap: 6px; flex-direction: column; text-align: center; }
