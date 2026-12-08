@@ -37,5 +37,11 @@ class OneFilePicker(unittest.TestCase):
         self.assertLess(self.edits.index("payload['token'] ="), self.edits.index("payload['acting_needs_original']"))
 
 
+    def test_untick_all_is_there(self):                                    # 1.116.2
+        self.assertIn('id="untick"', self.html)
+        self.assertIn("$('untick').onclick=function(){if(working||!state)return;selected.clear();count();renderLines();};", self.js)
+        self.assertIn("$('untick').hidden = !selected.size;", self.js)
+
+
 if __name__ == "__main__":
     unittest.main()

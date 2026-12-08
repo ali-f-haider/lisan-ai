@@ -45,9 +45,11 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
   function setBusy(value) {
     working = value;
     document.querySelectorAll('#lines input,#lines textarea,#lines select,#lines button,#pages button,#pages input,#pagesBottom button,#pagesBottom input').forEach(function(c) { c.disabled = value; });
-    ['dub','finish','projects','pickFile','openProject'].forEach(function(id) { $(id).disabled = value; });
+    ['dub','untick','finish','projects','pickFile','openProject'].forEach(function(id) { $(id).disabled = value; });
   }
   function count() { $('selectedCount').textContent = tr(selected.size + ' selected lines', selected.size + ' أسطر محددة');
+    /* 1.116.2: one press unticks every line, also the ones ticked on other pages (they would be dubbed again unnoticed) */
+    $('untick').textContent = tr('Untick all (' + selected.size + ')', 'إلغاء تحديد الكل (' + selected.size + ')'); $('untick').hidden = !selected.size;
     $('dub').textContent = !selected.size&&state&&state.speech_removal_configured ? (backgroundPrice&&project&&backgroundPrice.id===project.id ? tr('Export background · up to '+backgroundPrice.max+' credits','تصدير الخلفية · حتى '+backgroundPrice.max+' رصيد') : tr('Export background','تصدير الخلفية')) : tr('Dub selected lines','دبلجة الأسطر المحددة'); }
   function invalidate(row) {
     var index = state.segments.findIndex(function(r) { return r.segment_id === row.segment_id; });
@@ -420,6 +422,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
       var job=await api('/api/longdub/'+id+'/corrections/dub','POST',{selected:ids,token:quote.token});state.busy=true;progress(job);await poll();await refreshCredits().catch(function(){$('balance').textContent='…';});
     }catch(ex){error(ex);}finally{if(!state||!state.busy)setBusy(false);}
   };
+  $('untick').onclick=function(){if(working||!state)return;selected.clear();count();renderLines();};
   $('finish').onclick=async function(){if(working)return;try{if(await LisanDialog.confirm(tr('Release the saved cloned voices? Later re-cloning will cost credits.','تحرير الأصوات المستنسخة المحفوظة؟ تُحتسب إعادة الاستنساخ لاحقاً من الرصيد.'))){await api('/api/longdub/'+project.id+'/corrections/finish','POST',{});notify('success',tr('Cloned voices released. Your exports and reference samples remain saved.','تم تحرير الأصوات المستنسخة. تظل الملفات والعينات المرجعية محفوظة.'));}}catch(ex){error(ex);}};
   /* 1.116.0: no second file picker. The file chosen at Open is sent to the server only when a step that was started needs it
      (missing voice samples or background, or acting a line like the original). The server accepts only the very file the
