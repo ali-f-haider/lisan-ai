@@ -199,6 +199,10 @@ def edit(parent, incoming):
     return current
 
 
+# 1.116.0: the page recognises this beginning (code needs_original) and sends the file the customer opened, see main.py
+NEEDS_ORIGINAL = 'This step needs the original file this project was made from.'
+
+
 def background(parent):
     path = ld.OUTPUT_DIR / f"{parent['id']}{ld.TRACK_KINDS['effects']}"
     return path if path.exists() else None
@@ -256,7 +260,7 @@ def quote(parent, selected):
     if parent.get('background_speech_removals', removals) != removals:
         base = None  # an older project recovered with these masks needs its original again for undo
     if base is None and source is None:
-        raise ValueError('Attach the original file to recover this older project’s editing assets.')
+        raise ValueError(NEEDS_ORIGINAL + ' It is needed to rebuild this older project’s background sound.')
     import inworld_service
     pricing = ld._job_pricing(parent)
     cpc = max(1, int(pricing.get('chars_per_credit', 60)))
@@ -267,7 +271,7 @@ def quote(parent, selected):
     need_clones = [sid for sid in speaker_ids if not parent.get('edit_assets') or not voice_map.get(sid)]
     for sid in need_clones:
         if not (ld.job_dir(parent['id']) / 'editrefs' / f'{sid}.wav').exists() and source is None:
-            raise ValueError('Attach the original file again to recover the reference for this speaker.')
+            raise ValueError(NEEDS_ORIGINAL + ' It is needed to rebuild this speaker’s voice sample.')
     cached = removal_background(parent, removals) if removals and base is not None else None
     if base is None and source:
         music = ld.music_quote(source, removals=removals)
@@ -296,6 +300,10 @@ def quote(parent, selected):
                'cached_background': cached.name if cached is not None else '',
                'due': voice + clones + merge + acting, 'max_total': voice + clones + merge + acting + music['max_credits']}
     payload['token'] = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    # 1.116.0: lines were asked to be acted like the original, the acting works, only the original voices are not on the server:
+    # the page then sends the file the customer opened and asks again. Outside the token: it describes, it is not part of the order.
+    payload['acting_needs_original'] = bool(not acting_ids and any(r.get('acting_seed') for r in subset)
+                                            and seed_acting.ready(ld.FAL_API_KEY, ld.GEMINI_API_KEY))
     return payload
 
 

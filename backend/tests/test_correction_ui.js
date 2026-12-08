@@ -178,7 +178,7 @@ test('a file chosen inside the dialog is remembered for this project only', () =
     h.c.state.segments = [{ segment_id: 'line-1', start: 3, end: 8 }];
     h.c.openPlayer(h.c.state.segments[0]);
     h.c.shared[0].onLocal({ name: 'film.mp4' }, 'blob:mine');
-    assert.deepEqual(JSON.parse(JSON.stringify(h.c.listen)), { projectId: 'parent', url: 'blob:mine', name: 'film.mp4' });
+    assert.deepEqual(JSON.parse(JSON.stringify(h.c.listen)), { projectId: 'parent', url: 'blob:mine', name: 'film.mp4', file: { name: 'film.mp4' } });   // 1.116.0: the File is kept, to send it only when a step needs it
     h.c.openPlayer(h.c.state.segments[0]);
     assert.deepEqual(JSON.parse(JSON.stringify(h.c.shared[1].local)), { url: 'blob:mine', kind: 'video' });
     h.c.project = { id: 'other' };
@@ -215,7 +215,7 @@ test('Open needs a film, refuses a file of another size and then opens the proje
     input.files = [{ name: 'film.mp4', size: 1000 }];
     await press();
     assert.equal(h.get('openNote').textContent, '');
-    assert.equal(opened(), 1);
+    assert.equal(opened(), 2);      // opening, then the progress check of the pass this test double reports as running
     assert.equal(h.c.listen.url, 'blob:local-test'); assert.equal(h.c.listen.name, 'film.mp4');
 });
 
@@ -224,7 +224,7 @@ test('Open works without a file when our servers still have a copy, and drops an
     h.get('projects').value = 'parent'; h.get('listenFile').files = [];
     h.c.listen = { projectId: 'someone-else', url: 'blob:old', name: 'old.mp4' };
     h.get('openProject').onclick(); await new Promise(setImmediate);
-    assert.equal(opened(), 1);
+    assert.equal(opened(), 2);      // opening, then the progress check of the running pass
     assert.equal(h.c.listen, null);
 });
 

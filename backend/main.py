@@ -10858,7 +10858,7 @@ async def longdub_correction_emotion(job_id: str, body: LongDubCorrectionAction,
     if audio is None or not audio.exists():
         # the page then cuts the line from the original file opened in its player (it stays on the customer's computer) and sends
         # only that clip to /corrections/emotion_clip
-        return JSONResponse({"error": "The original audio is not on the server. Open this project with its original file (Choose original file), or attach the original file again, then check the style.",
+        return JSONResponse({"error": "The original audio is not on the server. Open this project with its original file (Choose original file), then check the style.",
                              "code": "no_original_audio"}, status_code=409)
     if row["end"] - row["start"] > 30:
         return JSONResponse({"error": "Split this line before checking its style."}, status_code=400)
@@ -10924,7 +10924,9 @@ def longdub_corrections_quote(job_id: str, body: LongDubCorrectionSelection, req
     try:
         return customer_payload(longdub_edits.quote(job, body.selected))
     except (ValueError, TypeError) as ex:
-        return JSONResponse({"error": customer_message(str(ex))}, status_code=409)
+        answer = {"error": customer_message(str(ex))}
+        if str(ex).startswith(longdub_edits.NEEDS_ORIGINAL): answer["code"] = "needs_original"      # the page sends the opened file (1.116.0)
+        return JSONResponse(answer, status_code=409)
 
 
 @app.post("/api/longdub/{job_id}/corrections/dub")

@@ -12,7 +12,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     var options = {method:method || 'GET', credentials:'same-origin'};
     if (body) { options.headers = {'Content-Type':'application/json'}; options.body = JSON.stringify(body); }
     var response = await fetch(path, options), data = await response.json();
-    if (!response.ok) throw new Error(data.error || tr('Request failed.', 'تعذّر تنفيذ الطلب.'));
+    if (!response.ok) { var failure = new Error(data.error || tr('Request failed.', 'تعذّر تنفيذ الطلب.')); failure.code = data.code || ''; throw failure; }
     return data;
   }
   function error(ex) {
@@ -36,11 +36,8 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     $('intro').textContent = tr('Select the lines that need another dub, correct their text or timing, and generate a correction track. Each export keeps the original duration, with no generated voices outside the selected lines.', 'حدد الأسطر التي تحتاج إعادة الدبلجة، وصحح النص أو التوقيت ثم أنشئ مسار التصحيحات. يحافظ كل ملف على مدة الأصل، ولا يحتوي على أصوات مولدة خارج الأسطر المحددة.');
     $('dub').textContent = tr('Dub selected lines', 'دبلجة الأسطر المحددة'); $('finish').textContent = tr('Finish corrections', 'إنهاء التصحيحات');
     $('trackHelp').textContent = tr('Use selected voices only when keeping your existing background in Premiere, DaVinci or CapCut. Each new pass generates only the lines you select.', 'استخدم الأصوات المحددة فقط عند الإبقاء على الخلفية الموجودة في برنامج المونتاج. في كل مرة تُولد الأسطر المحددة فقط.');
-    $('recoveryTitle').textContent = tr('Attach the original for editing', 'إرفاق الأصل للتحرير');
-    $('recoveryText').textContent = tr('Attach the same original file if voice references or the background are missing, or to listen to the original audio. It is verified without retranscribing. Any required re-cloning or background repair is included in the generation price.', 'أرفق الملف الأصلي نفسه عند غياب عينات الصوت أو الخلفية، أو للاستماع إلى الصوت الأصلي. يتم التحقق منه دون إعادة التفريغ. تُحتسب إعادة الاستنساخ وإصلاح الخلفية عند الحاجة ضمن سعر التوليد.');
-    $('restore').textContent = tr('Attach original file', 'إرفاق الملف الأصلي');
     $('pickFile').textContent = tr('Choose original file', 'اختيار الملف الأصلي'); $('openProject').textContent = tr('Open', 'فتح');
-    $('pickHint').textContent = tr('Choose the film, then your original file, then press Open. The file is only played in your browser, nothing is uploaded and nothing costs credits.', 'اختر الفيلم، ثم ملفك الأصلي، ثم اضغط فتح. يُشغَّل الملف في متصفحك فقط، ولا يُرفع شيء ولا يكلّف أي رصيد.');
+    $('pickHint').textContent = tr('Choose the film, then your original file, then press Open. The file is played in your browser and costs no credits. It is sent to the server only if a step you start needs it.', 'اختر الفيلم، ثم ملفك الأصلي، ثم اضغط فتح. يُشغَّل الملف في متصفحك ولا يكلّف أي رصيد، ولا يُرسَل إلى الخادم إلا إذا احتاجت إليه خطوة تبدؤها أنت.');
     $('exportsTitle').textContent = tr('Correction exports', 'ملفات التصحيحات');
     $('timeHeading').textContent = tr('Timing and speaker', 'التوقيت والمتحدث');
     $('originalHeading').textContent = tr('Original text', 'النص الأصلي'); $('arabicHeading').textContent = tr('Arabic text', 'النص العربي');
@@ -48,7 +45,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
   function setBusy(value) {
     working = value;
     document.querySelectorAll('#lines input,#lines textarea,#lines select,#lines button,#pages button,#pages input,#pagesBottom button,#pagesBottom input').forEach(function(c) { c.disabled = value; });
-    ['dub','finish','projects','restore','pickFile','openProject'].forEach(function(id) { $(id).disabled = value; });
+    ['dub','finish','projects','pickFile','openProject'].forEach(function(id) { $(id).disabled = value; });
   }
   function count() { $('selectedCount').textContent = tr(selected.size + ' selected lines', selected.size + ' أسطر محددة');
     $('dub').textContent = !selected.size&&state&&state.speech_removal_configured ? (backgroundPrice&&project&&backgroundPrice.id===project.id ? tr('Export background · up to '+backgroundPrice.max+' credits','تصدير الخلفية · حتى '+backgroundPrice.max+' رصيد') : tr('Export background','تصدير الخلفية')) : tr('Dub selected lines','دبلجة الأسطر المحددة'); }
@@ -390,8 +387,8 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
   async function refreshCredits() { var data=await api('/api/longdub');$('balance').textContent=data.credits==null ? '…' : data.credits; }
   async function open(id) {
     if(working)return;setBusy(true);
-    try{if(dirty)await save();clearTimeout(pollTimer);selected.clear();page=0;manualNoticeId='';project={id:id};state=null;$('editor').classList.add('hidden');$('recovery').classList.add('hidden');
-      state=await api('/api/longdub/'+id+'/corrections');notified=new Set(state.history.filter(function(j){return j.status==='done';}).map(function(j){return j.id;}));$('editor').classList.remove('hidden');$('recovery').classList.toggle('hidden',state.has_assets&&state.can_play);$('error').textContent='';$('genProgress').classList.add('hidden');renderLines();renderHistory();if(state.busy)await poll();}
+    try{if(dirty)await save();clearTimeout(pollTimer);selected.clear();page=0;manualNoticeId='';project={id:id};state=null;$('editor').classList.add('hidden');
+      state=await api('/api/longdub/'+id+'/corrections');notified=new Set(state.history.filter(function(j){return j.status==='done';}).map(function(j){return j.id;}));$('editor').classList.remove('hidden');$('error').textContent='';$('genProgress').classList.add('hidden');renderLines();renderHistory();if(state.busy)await poll();}
     finally{if(!state||!state.busy)setBusy(false);}
   }
   async function poll() {
@@ -407,25 +404,41 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     if(working)return;$('error').textContent='';setBusy(true);
     try{
       await save();var ids=Array.from(selected),id=project.id;
-      var quote=await api('/api/longdub/'+id+'/corrections/quote','POST',{selected:ids});
+      var quote,sent=false,ask=function(){return api('/api/longdub/'+id+'/corrections/quote','POST',{selected:ids});};
+      try{quote=await ask();}
+      catch(ex){if(ex.code!=='needs_original')throw ex;if(!await autoSend())return;sent=true;quote=await ask();}
       if(!Number.isInteger(quote.max_total)||quote.max_total<0)throw new Error(tr('The price is unavailable.','السعر غير متاح.'));
       if(!ids.length&&quote.max_total>0&&(!backgroundPrice||backgroundPrice.id!==id||backgroundPrice.token!==quote.token)){backgroundPrice={id:id,token:quote.token,max:quote.max_total};count();notify('info',tr('Check the price on the button, then click Export background again.','تحقق من السعر على الزر، ثم اضغط تصدير الخلفية مرة أخرى.'));return;}
-      var actingNote=quote.acting?tr(' This includes up to '+quote.acting+' credits for acting '+(quote.acting_ids||[]).length+' line(s) like the original; lines that keep their current voice are given back.',' يشمل ذلك حتى '+quote.acting+' رصيداً لإعادة أداء '+(quote.acting_ids||[]).length+' سطر كالأصل، ويُردّ رصيد الأسطر التي تبقى بصوتها الحالي.'):'';
+      var ACTING_NOTE=function(quote){return tr(' This includes up to '+quote.acting+' credits for acting '+(quote.acting_ids||[]).length+' line(s) like the original; lines that keep their current voice are given back.',' يشمل ذلك حتى '+quote.acting+' رصيداً لإعادة أداء '+(quote.acting_ids||[]).length+' سطر كالأصل، ويُردّ رصيد الأسطر التي تبقى بصوتها الحالي.');};
+      var actingNote=quote.acting?ACTING_NOTE(quote):'';
       var askedActing=state.segments.filter(function(r){return r.acting_seed&&ids.indexOf(r.segment_id)>=0;}).length;
-      if(askedActing&&!(quote.acting_ids||[]).length)notify('info',tr('Attach the original file to act lines like the original. Without it they are dubbed with the current voice.','أرفق الملف الأصلي لإعادة أداء الأسطر كالأصل. بدونه تُدبلج بالصوت الحالي.'));
-      if(ids.length>1||actingNote){var question=tr('Dub '+ids.length+' selected lines for up to '+quote.max_total+' credits?','دبلجة '+ids.length+' أسطر محددة بحد أقصى '+quote.max_total+' رصيداً؟')+actingNote;if(!await LisanDialog.confirm(question))return;}
+      if(askedActing&&!(quote.acting_ids||[]).length&&quote.acting_needs_original&&!sent){if(!await autoSend(tr(' Or switch off 🎭 on those lines to dub them with the current voice.',' أو أوقف 🎭 في تلك الأسطر لدبلجتها بالصوت الحالي.')))return;sent=true;quote=await ask();actingNote=quote.acting?ACTING_NOTE(quote):'';}
+      if(ids.length&&(ids.length>1||actingNote||sent)){var question=tr('Dub '+ids.length+' selected lines for up to '+quote.max_total+' credits?','دبلجة '+ids.length+' أسطر محددة بحد أقصى '+quote.max_total+' رصيداً؟')+actingNote;if(!await LisanDialog.confirm(question))return;}
       var job=await api('/api/longdub/'+id+'/corrections/dub','POST',{selected:ids,token:quote.token});state.busy=true;progress(job);await poll();await refreshCredits().catch(function(){$('balance').textContent='…';});
     }catch(ex){error(ex);}finally{if(!state||!state.busy)setBusy(false);}
   };
   $('finish').onclick=async function(){if(working)return;try{if(await LisanDialog.confirm(tr('Release the saved cloned voices? Later re-cloning will cost credits.','تحرير الأصوات المستنسخة المحفوظة؟ تُحتسب إعادة الاستنساخ لاحقاً من الرصيد.'))){await api('/api/longdub/'+project.id+'/corrections/finish','POST',{});notify('success',tr('Cloned voices released. Your exports and reference samples remain saved.','تم تحرير الأصوات المستنسخة. تظل الملفات والعينات المرجعية محفوظة.'));}}catch(ex){error(ex);}};
-  $('restore').onclick=async function(){
-    var file=$('original').files[0];if(!file||!project||working)return;setBusy(true);
-    try{var restored=await api('/api/longdub/'+project.id+'/corrections/restore','POST',{filename:file.name,size:file.size}),chunk=restored.chunk_bytes||8*1024*1024;
-      for(var at=0,index=0;at<file.size;at+=chunk,index++){var response=await fetch('/api/longdub/'+restored.id+'/chunk?index='+index,{method:'PUT',body:file.slice(at,at+chunk)});if(!response.ok)throw new Error((await response.json()).error||'Upload failed');var percent=Math.min(100,Math.round(Math.min(at+chunk,file.size)/file.size*100));$('restoreStatus').textContent=tr('Uploading original… ','جارٍ رفع الأصل… ')+percent+'%';progress({percent:percent},tr('Uploading original…','جارٍ رفع الأصل…'));}
-      await api('/api/longdub/'+restored.id+'/finish','POST',{});
-      var watch=async function(){var job=await api('/api/longdub/'+restored.id);progress(job,tr('Preparing original audio…','جارٍ تحضير الصوت الأصلي…'));if(job.status==='failed')throw new Error(job.error);if(job.status==='editing'){$('restoreStatus').textContent=tr('Original audio recovered.','تمت استعادة الصوت الأصلي.');setBusy(false);state=await api('/api/longdub/'+project.id+'/corrections');renderLines();}else pollTimer=setTimeout(function(){watch().catch(function(ex){error(ex);setBusy(false);});},3000);};await watch();
-    }catch(ex){error(ex);setBusy(false);}
-  };
+  /* 1.116.0: no second file picker. The file chosen at Open is sent to the server only when a step that was started needs it
+     (missing voice samples or background, or acting a line like the original). The server accepts only the very file the
+     project was made from (same size); a re-saved copy is fine for listening but not for this. */
+  async function sendOriginal(file){
+    var id=project.id,restored=await api('/api/longdub/'+id+'/corrections/restore','POST',{filename:file.name,size:file.size}),chunk=restored.chunk_bytes||8*1024*1024;
+    for(var at=0,index=0;at<file.size;at+=chunk,index++){var response=await fetch('/api/longdub/'+restored.id+'/chunk?index='+index,{method:'PUT',body:file.slice(at,at+chunk)});if(!response.ok)throw new Error((await response.json()).error||'Upload failed');var percent=Math.min(100,Math.round(Math.min(at+chunk,file.size)/file.size*100));progress({percent:percent},tr('Sending your original file… ','جارٍ إرسال ملفك الأصلي… '));}
+    await api('/api/longdub/'+restored.id+'/finish','POST',{});
+    for(;;){var job=await api('/api/longdub/'+restored.id);progress(job,tr('Preparing original audio…','جارٍ تحضير الصوت الأصلي…'));if(job.status==='failed')throw new Error(job.error||tr('The original file could not be prepared.','تعذّر تحضير الملف الأصلي.'));if(job.status==='editing')break;await new Promise(function(ok){setTimeout(ok,3000);});if(!project||project.id!==id)throw new Error(tr('The project was closed.','أُغلق المشروع.'));}
+    var view=await api('/api/longdub/'+id+'/corrections');state.has_assets=view.has_assets;state.can_play=view.can_play;state.restore_id=view.restore_id;
+  }
+  /* true when the original is now on the server; false (with a plain note) when it could not be sent */
+  async function autoSend(extra){
+    extra=extra||'';
+    var id=project.id,info=meta[id]||{},file=listen&&listen.projectId===id?listen.file:null;
+    if(!file){notify('info',tr('This step needs your original file. Choose it at the top of the page, press Open, then press the button again.','تحتاج هذه الخطوة إلى ملفك الأصلي. اختره في أعلى الصفحة واضغط «فتح»، ثم اضغط الزر مرة أخرى.')+extra);return false;}
+    if(info.size&&file.size!==+info.size){notify('info',tr('This step needs the exact file this project was made from. The file you opened is a different copy: it works for listening only. Choose the exact original at the top of the page, press Open, then press the button again.','تحتاج هذه الخطوة إلى الملف نفسه الذي أُنشئ منه المشروع. الملف الذي فتحته نسخة مختلفة تصلح للاستماع فقط. اختر الملف الأصلي نفسه في أعلى الصفحة واضغط «فتح»، ثم اضغط الزر مرة أخرى.')+extra);return false;}
+    notify('info',tr('This step needs your original file on the server. Sending it now…','تحتاج هذه الخطوة إلى ملفك الأصلي على الخادم. جارٍ إرساله الآن…'));
+    try{await sendOriginal(file);$('genProgress').classList.add('hidden');}
+    catch(ex){notify('error',tr('Your original file could not be sent: ','تعذّر إرسال ملفك الأصلي: ')+(ex.message||String(ex)));$('genProgress').classList.add('hidden');return false;}
+    return true;
+  }
   /* Enter man.: the same dialog as the long-dub page (longdub_player.js). This part only says where the sound comes from
      and what happens with the new times. */
   function openPlayer(row, purpose) {
@@ -453,13 +466,13 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     if(purpose==='speech-removal') return LisanSpeechRemoval.open({job:id,endpoint:'/api/longdub/'+id+'/speech-removals',player:options,
       busy:function(){return working;},current:function(){return project&&project.id===id;},error:error,
       saved:function(data){backgroundPrice=null;state.speech_removals=data.ranges;state.speech_removal_configured=true;count();notify('info',tr('Speech removal saved. Applied on the next export.','حُفظت إزالة الكلام. تُطبّق عند التصدير التالي.'));
-        api('/api/longdub/'+id+'/corrections').then(function(view){if(!project||project.id!==id)return;state.has_assets=view.has_assets;state.can_play=view.can_play;$('recovery').classList.toggle('hidden',state.has_assets&&state.can_play);}).catch(error);}});
+        api('/api/longdub/'+id+'/corrections').then(function(view){if(!project||project.id!==id)return;state.has_assets=view.has_assets;state.can_play=view.can_play;}).catch(error);}});
     LisanPlayer.open(options);
   }
-  /* The person's own copy of the film is only played in their browser: nothing is uploaded and nothing costs credits. */
+  /* The person's own copy of the film is played in their browser. It is sent to the server only when a step needs it (autoSend). */
   function keepFile(id, file, url) {
     if (listen && listen.url !== url) URL.revokeObjectURL(listen.url);
-    listen = {projectId: id, url: url, name: file.name};
+    listen = {projectId: id, url: url, name: file.name, file: file};
     showPicked();
   }
   function showPicked() {
@@ -478,7 +491,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
       var verdict = await LisanPlayer.checkFile(file, {size: info.size, duration: info.duration}, lang);
       if (!verdict.ok) { openNote(verdict.message); return; }
       if (listen && listen.url) URL.revokeObjectURL(listen.url);
-      listen = {projectId: id, url: URL.createObjectURL(file), name: file.name};
+      listen = {projectId: id, url: URL.createObjectURL(file), name: file.name, file: file};
     }
     else if (listen && listen.projectId !== id) { URL.revokeObjectURL(listen.url); listen = null; }
     open(id).catch(error);
