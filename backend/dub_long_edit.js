@@ -34,7 +34,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     $('language').textContent = lang === 'ar' ? 'English' : 'العربية';
     $('chooseLabel').textContent = tr('Choose a completed project', 'اختر مشروعاً مكتملاً');
     $('intro').textContent = tr('Select the lines that need another dub, correct their text or timing, and generate a correction track. Each export keeps the original duration, with no generated voices outside the selected lines.', 'حدد الأسطر التي تحتاج إعادة الدبلجة، وصحح النص أو التوقيت ثم أنشئ مسار التصحيحات. يحافظ كل ملف على مدة الأصل، ولا يحتوي على أصوات مولدة خارج الأسطر المحددة.');
-    $('dub').textContent = tr('Dub selected lines', 'دبلجة الأسطر المحددة'); $('finish').textContent = tr('Finish corrections', 'إنهاء التصحيحات');
+    $('dub').textContent = tr('Dub selected lines', 'دبلجة الأسطر المحددة');
     $('trackHelp').textContent = tr('Use selected voices only when keeping your existing background in Premiere, DaVinci or CapCut. Each new pass generates only the lines you select.', 'استخدم الأصوات المحددة فقط عند الإبقاء على الخلفية الموجودة في برنامج المونتاج. في كل مرة تُولد الأسطر المحددة فقط.');
     $('pickFile').textContent = tr('Choose original file', 'اختيار الملف الأصلي'); $('openProject').textContent = tr('Open', 'فتح');
     $('pickHint').textContent = tr('Choose the film, then your original file, then press Open. The file is played in your browser and costs no credits. It is sent to the server only if a step you start needs it.', 'اختر الفيلم، ثم ملفك الأصلي، ثم اضغط فتح. يُشغَّل الملف في متصفحك ولا يكلّف أي رصيد، ولا يُرسَل إلى الخادم إلا إذا احتاجت إليه خطوة تبدؤها أنت.');
@@ -45,7 +45,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
   function setBusy(value) {
     working = value;
     document.querySelectorAll('#lines input,#lines textarea,#lines select,#lines button,#pages button,#pages input,#pagesBottom button,#pagesBottom input').forEach(function(c) { c.disabled = value; });
-    ['dub','untick','finish','projects','pickFile','openProject'].forEach(function(id) { $(id).disabled = value; });
+    ['dub','untick','projects','pickFile','openProject'].forEach(function(id) { $(id).disabled = value; });
   }
   function count() { $('selectedCount').textContent = tr(selected.size + ' selected lines', selected.size + ' أسطر محددة');
     /* 1.116.2: one press unticks every line, also the ones ticked on other pages (they would be dubbed again unnoticed) */
@@ -423,7 +423,6 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     }catch(ex){error(ex);}finally{if(!state||!state.busy)setBusy(false);}
   };
   $('untick').onclick=function(){if(working||!state)return;selected.clear();count();renderLines();};
-  $('finish').onclick=async function(){if(working)return;try{if(await LisanDialog.confirm(tr('Release the saved cloned voices? Later re-cloning will cost credits.','تحرير الأصوات المستنسخة المحفوظة؟ تُحتسب إعادة الاستنساخ لاحقاً من الرصيد.'))){await api('/api/longdub/'+project.id+'/corrections/finish','POST',{});notify('success',tr('Cloned voices released. Your exports and reference samples remain saved.','تم تحرير الأصوات المستنسخة. تظل الملفات والعينات المرجعية محفوظة.'));}}catch(ex){error(ex);}};
   /* 1.116.0: no second file picker. The file chosen at Open is sent to the server only when a step that was started needs it
      (missing voice samples or background, or acting a line like the original). The server accepts only the very file the
      project was made from (same size); a re-saved copy is fine for listening but not for this. */

@@ -55,9 +55,9 @@ class RetentionIsDescribedOnceTests(unittest.TestCase):
         self.assertRegex(service, r'LONGDUB_PARK_HOURS"\) or 24\)')              # idle project: video leaves after 24 hours
         self.assertIn('"uploading": 24, "estimated": 24, "failed": 24, "cancelled": 24', service)
         privacy = visible_text(read("privacy.html"))
-        for must in ("6 hours", "24 hours", "90 days", "voice-retention period shown in the project", "Finish corrections"):
+        for must in ("6 hours", "24 hours", "90 days", "voice-retention period shown in the project", "when you delete the project"):
             self.assertIn(must, privacy)
-        for must in ("6 ساعات", "24 ساعة", "90 يوماً", "مدة حفظ الأصوات الموضحة في المشروع", "إنهاء التصحيحات"):
+        for must in ("6 ساعات", "24 ساعة", "90 يوماً", "مدة حفظ الأصوات الموضحة في المشروع", "عندما تحذف المشروع"):
             self.assertIn(must, privacy)
 
     def test_the_arabic_help_no_longer_says_a_project_is_kept_seven_days(self):
@@ -226,7 +226,7 @@ class HelperKeepsUpTests(unittest.TestCase):
         self.assertLessEqual(len(full), 32000)               # the cap no longer cuts the end of the page
         self.assertIn("Are my uploaded files and generated videos saved on your servers?", text)
         self.assertNotIn("/api-docs", text)
-        self.assertIn("Finish corrections", text)
+        self.assertIn("when you delete the project", text)
 
 
 if __name__ == "__main__":

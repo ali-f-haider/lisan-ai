@@ -41,6 +41,7 @@ class OneFilePicker(unittest.TestCase):
         self.assertIn('id="untick"', self.html)
         self.assertIn("$('untick').onclick=function(){if(working||!state)return;selected.clear();count();renderLines();};", self.js)
         self.assertIn("$('untick').hidden = !selected.size;", self.js)
+        self.assertNotIn("'finish'", self.js); self.assertNotIn('id="finish"', self.html)      # 1.116.3: Finish corrections is gone
 
 
 if __name__ == "__main__":

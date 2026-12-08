@@ -86,7 +86,7 @@ function harness() {
     vm.runInContext(excerpt('  async function api(', '  function notify('), c);
     vm.runInContext(excerpt('  function setBusy(', '  function count('), c);
     vm.runInContext(excerpt('  function statusText(', '  function renderHistory('), c);
-    vm.runInContext(excerpt('  function progress(', "  $('finish').onclick="), c);
+    vm.runInContext(excerpt('  function progress(', "  $('untick').onclick="), c);
     vm.runInContext(excerpt('  function button(', '  function refreshOverlaps('), c);
     vm.runInContext(excerpt('  function clockText(', '  function stylePicker('), c);
     vm.runInContext(excerpt('  function openPlayer(', "  $('projects').onchange="), c);

@@ -7152,7 +7152,7 @@ def _run_dubbing(job):
         ok = Hooks.send_email(uid, "Your dubbed video is ready",
                               f"Hi,\n\nYour dubbed {'video' if video_out else 'audio'} \"{job['filename']}\" is ready.\n"
                               "Download it from https://lisanai.org/dub-long (or your Account page).\n"
-                              f"Cloned voices remain available for corrections for {voice_admin.retention_days(DATA_DIR)} days after last use, or until you finish corrections. "
+                              f"Cloned voices remain available for corrections for {voice_admin.retention_days(DATA_DIR)} days after last use. "
                               f"It stays available for your plan's storage period.{note}\n\n-- Lisan AI")
         _ev(job, "email_sent", "ok" if ok else "failed", "finished email" + ("" if ok else f": {Hooks.email_error() or 'unknown reason'}"))
     except Exception as ex:
