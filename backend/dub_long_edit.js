@@ -229,9 +229,12 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
     var tools = localClipTools();      // made right at the click, so the browser allows the recording
     try {
       await save(); var result=await styleResult(row, tools);
-      if(!result.fallback) { notify('info',tr('The style could not be heard clearly in this clip (too short or unclear), so the current style was kept.','لم يتبيّن الأسلوب بوضوح من هذا المقطع (قصير جدًا أو غير واضح)، لذلك أُبقي الأسلوب الحالي.')); return; }
+      /* 1.116.1: an unsure listener still says what it heard (a long line that changes tone is "unsure", not unheard) */
+      var unsure=!result.fallback, heard=result.fallback||result.suggested||'';
+      if(!heard||(unsure&&heard===row.emotion)) { notify('info',tr('The listener was not sure and heard nothing different from the current style, so it was kept.','لم يكن الاستماع متأكداً ولم يسمع ما يختلف عن الأسلوب الحالي، لذلك أُبقي كما هو.')+(lang==='en'&&result.reason?' ('+result.reason+')':'')); return; }
+      result.fallback=heard;
       var style=lang==='ar' ? EMO_AR[result.fallback] || result.fallback : result.fallback;
-      var text=tr('Suggested style: ','الأسلوب المقترح: ')+style+(lang==='en' ? '\n'+result.reason : '')+'\n'+tr('Apply this suggestion?','هل تريد تطبيق هذا الاقتراح؟');
+      var text=(unsure?tr('The listener was not sure about this line, so judge it yourself.\n','لم يكن الاستماع متأكداً من هذا السطر، فاحكم بنفسك.\n'):'')+tr('Suggested style: ','الأسلوب المقترح: ')+style+(lang==='en' ? '\n'+result.reason : '')+'\n'+tr('Apply this suggestion?','هل تريد تطبيق هذا الاقتراح؟');
       if(await LisanDialog.confirm(text)) { change(row,'emotion',result.fallback); if(row.acting_by==='ai'){row.acting_text='';row.acting_note='';row.acting_by='';} await save(); renderLines(); }
     } catch(ex) { error(ex); }
     finally { if (tools) closeCtx(tools.ctx); setBusy(false); }

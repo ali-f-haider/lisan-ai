@@ -316,14 +316,16 @@ def start(parent, selected, token):
         if plan['max_total'] and (balance is None or balance < plan['max_total']):
             raise ValueError('Your verified balance must cover the confirmed maximum price.')
         # The same price check made twice (a retry after a lost reply, a second click) names the same job, so it
-        # can be paid only once. An earlier try that failed is not reused: a new attempt gets a new job.
+        # can be paid only once -- while that job is still waiting or running. A finished or failed one is never answered
+        # again (1.116.1): dubbing the same unchanged line once more is a wish for a new take, and it used to end silently
+        # with the old result. (While a pass runs, quote() above already refuses a second one.)
         try:
             jid = str(uuid.uuid5(uuid.UUID(parent['id']), token))
         except ValueError:
             jid = str(uuid.uuid4())
         earlier = ld.load_job(jid)
         if earlier is not None:
-            if earlier.get('status') != 'failed' and earlier.get('uid') == parent['uid']:
+            if earlier.get('status') in ('payment_pending', 'confirmed', 'dubbing') and earlier.get('uid') == parent['uid']:
                 return earlier
             jid = str(uuid.uuid4())
         job = {'id': jid, 'uid': parent['uid'], 'edit_of': parent['id'], 'source_language': languages.get(parent.get('source_language')).code, 'status': 'payment_pending',
