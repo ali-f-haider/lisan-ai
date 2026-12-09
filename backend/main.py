@@ -70,6 +70,7 @@ import acting_direction
 import seed_acting
 import short_design
 import lipsync_only
+import email_prefs
 from media_paths import resolve_job_audio, find_job_video, job_background_audio
 from shortdub_paths import line_audio_path, begin_operation, finish_operation, operation_active
 from shortdub_billing import studio_quote, debit_confirmed
@@ -2185,6 +2186,7 @@ def delete_account(request: Request, response: Response):
                 print(f"[feedback] could not remove the answer of a deleted account: {_fb_ex}")
             ai_label.forget(uid)
             onboarding.forget(uid)
+            email_prefs.forget(uid)
             short_trace.forget(uid)
         except ValueError as ex:
             return JSONResponse({"error": customer_message(str(ex))}, status_code=409)
@@ -5870,6 +5872,31 @@ def onboarding_prefs_post(body: OnboardingPrefs, request: Request):
     return {"tips": onboarding.wants(uid)}
 
 
+class EmailPrefs(BaseModel):
+    ready: bool = True
+
+
+@app.get("/api/email/prefs")
+def email_prefs_get(request: Request):
+    """1.117.1: the Account page switch for the two "ready" emails (a finished long dub, finished corrections)."""
+    uid = _current_uid(request)
+    if not uid:
+        return JSONResponse({"error": "Please log in to continue."}, status_code=401)
+    return {"ready": email_prefs.wants_ready(uid)}
+
+
+@app.post("/api/email/prefs")
+def email_prefs_post(body: EmailPrefs, request: Request):
+    uid = _current_uid(request)
+    if not uid:
+        return JSONResponse({"error": "Please log in to continue."}, status_code=401)
+    if _rate_limited(request, "email_prefs", LIGHT_RATE_MAX, LIGHT_RATE_WINDOW_SEC):
+        return JSONResponse({"error": "Too many requests. Please wait a moment."}, status_code=429)
+    if not email_prefs.set_ready(uid, bool(body.ready)):
+        return JSONResponse({"error": "This setting could not be saved. Please try again."}, status_code=503)
+    return {"ready": email_prefs.wants_ready(uid)}
+
+
 @app.get("/api/admin/onboarding")
 def admin_onboarding_get(request: Request):
     if not _admin_check(request):
@@ -6135,7 +6162,7 @@ def _ld_reserve_capacity(job, need):
 
 
 longdub_service.configure(capacity=_ld_capacity, get_credits=get_credits, charge=_ld_charge, refund=_ld_refund, watermark=_wm_needed,
-                          ai_label=ai_label.get, send_email=_ld_email, email_error=lambda: _ld_email_last.get("reason", ""), pricing=_ld_pricing,
+                          ai_label=ai_label.get, send_email=_ld_email, wants_ready_email=email_prefs.wants_ready, email_error=lambda: _ld_email_last.get("reason", ""), pricing=_ld_pricing,
                           log_event=_ld_log_event, allowed=_ld_allowed)
 
 

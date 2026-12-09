@@ -171,6 +171,7 @@ class Hooks:
     charge = staticmethod(lambda uid, amount, action, job_id, seconds=None, operation_id=None: True)
     refund = staticmethod(lambda uid, amount, job_id, debit_id=None, key=None: True)
     send_email = staticmethod(lambda uid, subject, text: False)
+    wants_ready_email = staticmethod(lambda uid: True)      # the Account page switch for the two "ready" emails (email_prefs.py, 1.117.1)
     email_error = staticmethod(lambda: "")       # why the last send_email failed (for the event log)
     pricing = staticmethod(lambda: {})
     # log_event(uid, job_id, step, status, detail, credits) writes one row to
@@ -183,6 +184,9 @@ class Hooks:
     # ai_label(uid) -> "tl" / "tr" / "bl" / "br" or "": the customer's EU "AI modified" label (see ai_label.py).
     ai_label = staticmethod(lambda uid: "")
     capacity = staticmethod(lambda job, need: (True, "", 200))
+
+
+READY_EMAIL_FOOT = "You can switch these emails off on your Account page (Files tab): https://lisanai.org/account"
 
 
 def configure(**kwargs):
@@ -7159,12 +7163,16 @@ def _run_dubbing(job):
             note += (f"\n\nLip-sync: {lip_summary['synced']} of {lip_summary['clips']} parts of the video were lip-synced."
                      + (f" The price of the parts that could not be lip-synced ({lip_summary['refunded']} credits) was refunded."
                         if lip_summary["refunded"] else ""))
-        ok = Hooks.send_email(uid, "Your dubbed video is ready",
-                              f"Hi,\n\nYour dubbed {'video' if video_out else 'audio'} \"{job['filename']}\" is ready.\n"
-                              "Download it from https://lisanai.org/dub-long (or your Account page).\n"
-                              f"Cloned voices remain available for corrections for {voice_admin.retention_days(DATA_DIR)} days after last use. "
-                              f"It stays available for your plan's storage period.{note}\n\n-- Lisan AI")
-        _ev(job, "email_sent", "ok" if ok else "failed", "finished email" + ("" if ok else f": {Hooks.email_error() or 'unknown reason'}"))
+        if not Hooks.wants_ready_email(uid):
+            _ev(job, "email_sent", "ok", "finished email not sent: the customer switched these emails off on the Account page")
+        else:
+            ok = Hooks.send_email(uid, "Your dubbed video is ready",
+                                  f"Hi,\n\nYour dubbed {'video' if video_out else 'audio'} \"{job['filename']}\" is ready.\n"
+                                  "Download it from https://lisanai.org/dub-long (or your Account page).\n"
+                                  f"Cloned voices remain available for corrections for {voice_admin.retention_days(DATA_DIR)} days after last use. "
+                                  f"It stays available for your plan's storage period.{note}\n\n"
+                                  f"{READY_EMAIL_FOOT}\n\n-- Lisan AI")
+            _ev(job, "email_sent", "ok" if ok else "failed", "finished email" + ("" if ok else f": {Hooks.email_error() or 'unknown reason'}"))
     except Exception as ex:
         import traceback
         print(f"[longdub] dubbing failed for {job['id']}: {ex}\n{traceback.format_exc()}")

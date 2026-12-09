@@ -29,7 +29,7 @@ def ready_link(parent_id):
 
 
 def ready_email_text(parent_id):
-    return 'Your correction tracks are ready. Open the project and download them here: ' + ready_link(parent_id)
+    return 'Your correction tracks are ready. Open the project and download them here: ' + ready_link(parent_id) + '\n\n' + ld.READY_EMAIL_FOOT
 
 
 def active(parent):
@@ -731,7 +731,8 @@ def run(job):
         job['result']['background_only'] = not bool(plan['rows'])
         job['status'] = 'done'; ld._mark(job, 'done', 100, 'Your correction tracks are ready.'); ld._save(job)
         try:
-            ld.Hooks.send_email(job['uid'], 'Your Lisan AI corrections are ready', ready_email_text(job.get('edit_of')))
+            if ld.Hooks.wants_ready_email(job['uid']):      # the Account page switch (1.117.1)
+                ld.Hooks.send_email(job['uid'], 'Your Lisan AI corrections are ready', ready_email_text(job.get('edit_of')))
         except Exception:
             pass  # a mail outage must not refund and mark a finished export as failed
     except Exception as ex:
