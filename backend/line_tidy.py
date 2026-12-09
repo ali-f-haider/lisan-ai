@@ -240,6 +240,120 @@ def snap_starts(rows, vocals=None):
     return rows, moved
 
 
+TIGHTEN_TIMES = os.environ.get("LONGDUB_TIGHTEN_TIMES", "1").strip().lower() not in ("0", "false", "off", "no")
+TIGHT_MIN_SHIFT = 0.08      # a start or end this close to the real sound is left as it is
+TIGHT_MAX_START = 1.0       # a start is moved later by at most this (from there on snap_starts takes over: LEAD_SILENCE_MIN)
+TIGHT_TAIL_SEC = 0.15        # the voice of the line before may still sound this long after the stated start
+TIGHT_MAX_END = 0.6         # an end is moved later by at most this
+TIGHT_MARGIN = 0.03         # the corrected start lies this long before the first sound (the mixer keeps the same 0.03 s of a take)
+TIGHT_BELOW_SPEECH_DB = 30.0  # "quiet" is this far under the loud part of the line ...
+TIGHT_ABOVE_FLOOR_DB = 8.0    # ... and never closer than this to the quietest part around it
+TIGHT_MIN_CONTRAST_DB = 12.0  # a line that hardly rises above its surroundings is not measured at all
+TIGHT_MIN_LINE = 0.3        # a line is never made shorter than this
+
+
+def _line_levels(vocals, lo, hi):
+    """(dB of every 0.01 s between lo and hi, the real lo) or (None, lo) when the voices cannot be read there."""
+    try:
+        import numpy as np
+        import soundfile as sf
+        sr = sf.info(str(vocals)).samplerate
+        lo = max(0.0, lo)
+        x, _ = sf.read(str(vocals), start=int(lo * sr), frames=int(max(0.0, hi - lo) * sr), dtype="float32", always_2d=True)
+        x = x.mean(axis=1)
+        win = max(1, int(round(0.01 * sr)))
+        n = len(x) // win
+        if n < 20:
+            return None, lo
+        return 20 * np.log10(np.sqrt((x[:n * win].reshape(n, win) ** 2).mean(axis=1)) + 1e-9), lo
+    except Exception:
+        return None, lo
+
+
+def tighten_times(rows, vocals=None):
+    """The recogniser states almost every line a third of a second before its voice (measured on a whole film part, 9 Dec 2026:
+    91 of 106 starts early, median 0.36 s; ends early too, median 0.21 s), so the dubbed voice was heard before the mouth moved.
+    A line with clear silence at its stated start is started at its first real sound; a line whose voice still sounds at its
+    stated end is ended where the voice goes quiet. Times only move LATER, by small bounded steps; no text changes, nothing is
+    cut, a line whose voice is already sounding at its stated start (joined to the line before, or stated right) is left alone,
+    and so is a line that does not clearly rise above its surroundings. Returns (rows, {"starts": n, "ends": n, "moved": [...]})."""
+    report = {"starts": 0, "ends": 0, "moved": []}
+    if vocals is None or not TIGHTEN_TIMES:
+        return rows, report
+    import numpy as np
+    found = []
+    for r in rows:
+        on = off = None
+        try:
+            start, end = float(r["start"]), float(r["end"])
+            if not r.get("locked") and not r.get("manual_time") and end - start >= TIGHT_MIN_LINE:
+                db, lo = _line_levels(vocals, start - 0.2, end + TIGHT_MAX_END + 0.3)
+                if db is not None:
+                    at = lambda t: int(round((t - lo) * 100))
+                    a, b = max(0, at(start)), min(len(db), at(end))
+                    if b - a >= 10:
+                        # (the loud part is looked for a little past the stated end too: a line can be stated wholly before its voice)
+                        speech, floor = float(np.percentile(db[a:min(len(db), b + int(TIGHT_MAX_END * 100))], 90)), float(np.percentile(db, 10))
+                        thr = max(speech - TIGHT_BELOW_SPEECH_DB, floor + TIGHT_ABOVE_FLOOR_DB)
+                        if speech > -55.0 and speech - thr >= TIGHT_MIN_CONTRAST_DB:
+                            loud = db >= thr
+                            # the start: silent around the stated start, then the first sound that lasts
+                            # (the line before may trail a moment past the stated start: then the search begins where it stops)
+                            q = None
+                            for i in range(max(0, a - 5), min(len(db) - 10, a + int(TIGHT_TAIL_SEC * 100)) + 1):
+                                if not loud[i:i + 10].any():      # 0.1 s of silence: a real gap, not the closure of a "t" or "k"
+                                    q = i
+                                    break
+                            if q is not None:
+                                stop = min(len(db), a + int(TIGHT_MAX_START * 100) + 1)
+                                for i in range(max(a, q) + 5, stop):
+                                    if loud[i] and loud[i:i + 10].mean() >= 0.6:
+                                        on = lo + i / 100.0
+                                        break
+                                if on is not None:      # the three ears of snap_starts may hear a quieter beginning: the earliest counts
+                                    quiet_from = lo + max(a, q) / 100.0
+                                    other = _first_sound(vocals, quiet_from, min(end + TIGHT_MAX_END, quiet_from + TIGHT_MAX_START + 0.5))
+                                    if other is not None and quiet_from <= other < on:
+                                        on = other
+                            # the end: still sounding at the stated end, then the first 0.12 s of silence
+                            if b < len(db) and loud[max(a, b - 5):b + 1].any():
+                                for j in range(b, min(len(db) - 12, b + int(TIGHT_MAX_END * 100)) + 1):
+                                    if not loud[j:j + 12].any():
+                                        off = lo + j / 100.0
+                                        break
+        except Exception:
+            on = off = None
+        found.append((on, off))
+    for k, r in enumerate(rows):
+        try:
+            on, off = found[k]
+            start, end = float(r["start"]), float(r["end"])
+            new_end = end
+            if off is not None and off - end >= TIGHT_MIN_SHIFT:
+                new_end = round(off, 2)
+                if k + 1 < len(rows):          # never into the next line (which may itself start later now)
+                    nxt, nxt_on = float(rows[k + 1]["start"]), found[k + 1][0]
+                    if nxt_on is not None and nxt_on - nxt >= TIGHT_MIN_SHIFT + TIGHT_MARGIN:
+                        nxt = nxt_on - TIGHT_MARGIN
+                    new_end = round(max(end, min(new_end, nxt - 0.02)), 2)
+            new_start = start
+            if on is not None and on - start >= TIGHT_MIN_SHIFT + TIGHT_MARGIN and new_end - (on - TIGHT_MARGIN) >= TIGHT_MIN_LINE:
+                new_start = round(on - TIGHT_MARGIN, 2)
+            if new_start == start and new_end == end:
+                continue
+            r["start"], r["end"] = new_start, new_end
+            for w in r.get("words") or []:  # the word times that came before the voice follow the line
+                if float(w["start"]) < new_start:
+                    w["start"] = new_start
+                    w["end"] = max(float(w["end"]), new_start)
+            report["starts"] += new_start != start
+            report["ends"] += new_end != end
+            report["moved"].append((r.get("segment_id"), round(start, 2), new_start, round(end, 2), new_end))
+        except Exception:
+            continue
+    return rows, report
+
+
 def _tail_start(tokens, source_language="en"):
     """Index of the first word of the unfinished last sentence, or None when the line holds no finished sentence."""
     cut = None

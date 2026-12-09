@@ -2914,6 +2914,16 @@ def _run_analysis(job):
         except Exception as ex:
             print(f"[longdub] line starts skipped: {ex}")
         _kept_check(_kept, "line starts", rows)
+        try:      # 1.117.0: the recogniser states most lines about a third of a second before their voice; start and end move to the real sound (line_tidy.tighten_times): times only, later only
+            if vocals_all.exists():
+                rows, _tight = line_tidy.tighten_times(rows, vocals_all)
+                if _tight["moved"]:
+                    _shift = sorted(n - o for _sid, o, n, _e0, _e1 in _tight["moved"] if n != o)
+                    _ev(job, "line_times", "ok", f"{_tight['starts']} start(s) and {_tight['ends']} end(s) moved to the real sound of the voice"
+                        + (f"; starts later by {_shift[len(_shift) // 2]:.2f} s in the middle, {_shift[-1]:.2f} s at most" if _shift else ""))
+        except Exception as ex:
+            print(f"[longdub] line times skipped: {ex}")
+        _kept_check(_kept, "line times", rows)
         rows = _kept_restore(job, _kept, rows)
         _review_speakers(job, rows, turns, label_map, vote=vote)
         rows = _line_sense(job, rows, wd, vocals_all)
