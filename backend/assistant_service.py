@@ -258,7 +258,19 @@ WATERMARK ON FREE VIDEOS
 
 GETTING-STARTED EMAILS (optional)
 - At sign-up the login page has an optional box "Send me tips for getting started by email". Only people who tick it get these emails: at most three, on day 1, day 3 and day 7 after sign-up, in Arabic and English. They stop as soon as the person makes something (any paid step, a Text to voice project or a long dub).
-- To stop them: the "Unsubscribe" link at the bottom of every email, or Account page, Files tab, box "Getting-started tips". The same box switches them on again (only emails still due in the first days are sent). Emails about the person's own projects (for example "your long dub is ready") are separate and always arrive.
+- To stop them: the "Unsubscribe" link at the bottom of every email, or Account page, Files tab, box "Getting-started tips". The same box switches them on again (only emails still due in the first days are sent). Emails about the person's own projects are separate (see the next part).
+
+EMAILS ABOUT THE PERSON'S OWN PROJECTS
+- Three emails exist: "Your dubbed video is ready" (a finished long dub), "Your corrections are ready" (a finished correction pass) and "could not be finished" (a long dub that failed; credits are returned).
+- The two "ready" emails can be switched off: Account page, Files tab, card "Emails about your projects", box "Email me when a long dub or my corrections are ready". It is on unless the person switched it off, and the same box switches it on again. Useful for someone who corrects a few lines many times.
+- The "could not be finished" email cannot be switched off: it always arrives.
+
+LONG-DUB CORRECTION PAGE: HOW IT WORKS NOW
+- One file picker only: "Choose original file", then "Open". The file is played in the browser and costs nothing. It is sent to our servers only when a step the person starts needs it (rebuilding voice samples or the background sound, or acting a line like the original with 🎭); the page then shows the upload and asks to confirm the price once. For that, it must be the exact file the project was made from; a re-saved copy works for listening only. There is no separate "Attach the original" box any more.
+- Pressing "Dub selected lines" again on a line that was not changed makes a new take of it (and is charged again). A second press while a pass is still running is refused.
+- "Untick all (n)" next to the dub button unticks every selected line on all pages; n is how many are ticked.
+- There is no "Finish corrections" button any more. Copied voices are deleted automatically after the voice-retention period shown in the project, or when the person deletes the project.
+- "Check from audio" (the style check): when the listener is not sure, the page still shows what it heard and lets the person decide.
 
 EU "AI MODIFIED" LABEL (optional, for the customer's own videos)
 - On the Account page, Files tab, box "EU AI label", the customer can put the official European Union "AI MODIFIED" icon on their videos and choose the corner: top left, top right, bottom left or bottom right. It is Off by default. One choice for the whole account.
