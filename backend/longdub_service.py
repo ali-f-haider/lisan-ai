@@ -620,10 +620,15 @@ def clean_project_text(name, description):
 
 def active_count(uid):
     """Jobs that hold a video on the server right now. A saved project (text
-    only) is not counted: it takes almost no room."""
+    only) is not counted: it takes almost no room. Nor is the copy of the original
+    that the correction page sends when a step needs it (restore_for_edits, 1.119.2):
+    the customer never opened it as a project and cannot close it, and it is removed
+    by itself after a day -- two of them blocked every new long dub (Ali, 13 Dec 2026)."""
     n = 0
     for j in list_jobs_for_uid(uid):
         if j.get("status") in ("done", "failed", "cancelled", "expired"):
+            continue
+        if j.get("restore_for_edits"):
             continue
         if j.get("status") == "editing" and not has_media(j) and not j.get("reattach"):
             continue
@@ -1091,7 +1096,7 @@ def restore_init(job, uid, filename, size):
     if not fp.get("size") or size != int(fp["size"]):
         return False, ("This is not the same file this project was made from. Choose the original file "
                        "(a re-saved or re-exported copy will not match).", 409)
-    if active_count(uid) >= MAX_ACTIVE_PER_USER:
+    if active_count(uid) >= MAX_ACTIVE_PER_USER and not job.get("restore_for_edits"):      # (the correction page's own copy is never refused for this)
         return False, (f"You can work on {MAX_ACTIVE_PER_USER} projects at the same time. Press \"Save and close\" on another one first.", 429)
     try:
         free = shutil.disk_usage(str(DATA_DIR)).free
