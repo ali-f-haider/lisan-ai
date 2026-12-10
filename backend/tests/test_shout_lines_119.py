@@ -34,6 +34,46 @@ class WhichLines(unittest.TestCase):
         self.assertFalse(seed_acting.is_shout(None))
 
 
+class HeardInTheVoice(unittest.TestCase):
+    """1.119.1, numbers from Ali's film part (12 Dec 2026): the labels caught nothing, the pitch separates the shouts cleanly."""
+
+    def rows(self):
+        return ([dict(segment_id=f"j{i}", speaker_id="AbuJahl") for i in range(6)]            # five calm lines and one oath
+                + [dict(segment_id=f"c{i}", speaker_id="Crier") for i in range(3)]            # a man who only ever shouts
+                + [dict(segment_id="w0", speaker_id="Hind"), dict(segment_id="o0", speaker_id="Orator"), dict(segment_id="o1", speaker_id="Orator")])
+
+    def test_a_line_far_above_its_speakers_usual_pitch_is_a_shout(self):
+        pitch = {"j0": 85, "j1": 95, "j2": 86, "j3": 92, "j4": 96, "j5": 160, "c0": 432, "c1": 444, "c2": 308, "w0": 178, "o0": 167, "o1": 182}
+        got = seed_acting.shout_by_pitch(self.rows(), pitch, {"AbuJahl": "male", "Crier": "male", "Hind": "female", "Orator": "male"})
+        self.assertEqual(got, ["j5", "c0", "c1", "c2"])          # the oath (160 against his 94) and every line of the crier
+        # a woman at her normal pitch and a man with a higher voice are not shouting
+
+    def test_an_unknown_gender_is_judged_more_carefully_and_unmeasured_lines_are_skipped(self):
+        rows = [dict(segment_id="a", speaker_id="X"), dict(segment_id="b", speaker_id="X"), dict(segment_id="c", speaker_id="X")]
+        self.assertEqual(seed_acting.shout_by_pitch(rows, {"a": 240, "b": 250}, {}), [])            # under 1.6 x 160
+        self.assertEqual(seed_acting.shout_by_pitch(rows, {"a": 240, "b": 250}, {"X": "male"}), ["a", "b"])
+        self.assertEqual(seed_acting.shout_by_pitch(rows, {}, {}), [])
+        self.assertEqual(seed_acting.shout_by_pitch(None, None, None), [])
+
+    def test_heard_lines_get_a_take_like_labelled_ones(self):
+        rows = [row("a", "commanding"), row("b", "calm"), row("c", "shouting")]
+        with patch.object(seed_acting, "settings", lambda: {"on": False, "shout": True, "per_line": 1, "workers": 4}):
+            self.assertEqual(seed_acting.auto_ids(rows, "fal", "gem", heard=["a"]), ["a", "c"])
+
+    def test_the_standard_voice_is_told_to_shout_as_well(self):
+        import inworld_service
+        self.assertEqual(inworld_service.with_shout("[cold and commanding] "), "[cold and commanding, shout] ")
+        self.assertEqual(inworld_service.with_shout(""), "[shout] ")
+        self.assertEqual(inworld_service.with_shout("[yell] "), "[yell] ")
+
+    def test_the_dub_uses_the_voice_for_price_plan_instruction_and_level(self):
+        service = (ROOT / "longdub_service.py").read_text(encoding="utf-8")
+        self.assertIn("seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, rows))", service)
+        self.assertIn('"shout_ids": sorted(set(_shout_heard(job, read_segments(job)))', service)
+        self.assertIn("tag = inworld_service.with_shout(tag)", service)
+        self.assertIn('it["key"] in set((job.get("dub_plan") or {}).get("shout_ids") or [])', service)
+
+
 class Settings(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -63,9 +103,9 @@ class Settings(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_price_plan_takes_and_levels_all_use_the_same_choice(self):
         service = (ROOT / "longdub_service.py").read_text(encoding="utf-8")
-        self.assertIn("acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY)", service)
+        self.assertIn("acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY", service)
         self.assertIn("acting = seed_acting.line_price(acting_lines)", service)
-        self.assertIn('"acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY)', service)
+        self.assertIn('"acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY', service)
         self.assertIn("if only is not None and sid not in only:", service)
         self.assertIn("voice_level.voice_gain(it[\"orig\"], it[\"dub\"], it.get(\"peak\"), None, GAIN_MAX_DB, PEAK_CEIL_DB)", service)
 

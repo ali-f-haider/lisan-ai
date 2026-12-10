@@ -327,6 +327,15 @@ def without_pace(note) -> str:
     return ", ".join(keep)
 
 
+def with_shout(tag) -> str:
+    """The instruction of a line the voice itself marks as shouted (1.119.1): "shout" is added unless it is asked for already."""
+    tag = str(tag or "")
+    if re.search(r"\b(shout|yell|scream)", tag, re.I):
+        return tag
+    inner = tag.strip()[1:-1].strip() if tag.strip().startswith("[") and tag.strip().endswith("]") else ""
+    return "[" + ", ".join([p for p in (inner, "shout") if p]) + "] "
+
+
 def plain_tag(emotion) -> str:
     """The tag of the line's feeling alone: no acting note and no slow-pace tag. The first thing tried when a take came out slow."""
     parts = [p.strip() for p in str(emotion or "").split(",") if p.strip() and p.strip().lower() not in _SLOW_PACE]

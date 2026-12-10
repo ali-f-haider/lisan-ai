@@ -117,14 +117,52 @@ def is_shout(row):
         return False
 
 
-def auto_ids(rows, fal_key, gemini_key):
+# 1.119.1: the labels caught nothing on Ali's film (12 Dec 2026), so the VOICE decides. Measured on that whole part (130 lines):
+# its speakers talk at 80 to 130 Hz, and every shouted line sits far above its speaker: the town crier at 310 to 440 Hz,
+# "Bilal!" at 340, "Speak!" at 340 to 370, "By al-Lat and al-Uzza!" at 160 against that man's usual 94. Loudness says nothing
+# (those lines were not louder). A line is shouted when its pitch is SHOUT_PITCH_RATIO times its speaker's usual pitch -- the
+# median of his own lines, but never more than a normal speaking pitch for his gender, so a speaker who only ever shouts (the
+# crier) is still recognised.
+SHOUT_PITCH_RATIO = 1.6
+SHOUT_PITCH_CAP = {"male": 130.0, "female": 220.0}
+SHOUT_PITCH_CAP_UNKNOWN = 160.0
+
+
+def shout_by_pitch(rows, pitch, genders=None):
+    """Ids of the lines whose voice is raised to a shout. pitch = {segment_id: median Hz of the line} (lines without a steady
+    pitch are simply not in it), genders = {speaker_id: "male" / "female"}. Pure; never raises."""
+    try:
+        genders = genders or {}
+        by_speaker = {}
+        for r in rows:
+            hz = pitch.get(r.get("segment_id"))
+            if hz:
+                by_speaker.setdefault(r.get("speaker_id"), []).append(float(hz))
+        out = []
+        for r in rows:
+            hz = pitch.get(r.get("segment_id"))
+            own = sorted(by_speaker.get(r.get("speaker_id")) or [])
+            if not hz or not own:
+                continue
+            usual = own[len(own) // 2] if len(own) % 2 else 0.5 * (own[len(own) // 2 - 1] + own[len(own) // 2])
+            ref = min(usual, SHOUT_PITCH_CAP.get(genders.get(r.get("speaker_id")), SHOUT_PITCH_CAP_UNKNOWN))
+            if float(hz) >= SHOUT_PITCH_RATIO * ref:
+                out.append(r["segment_id"])
+        return out
+    except Exception:
+        return []
+
+
+def auto_ids(rows, fal_key, gemini_key, heard=()):
     """Which lines of a dub get a film-like take by themselves: None = every line (the admin's main switch), otherwise the ids of
-    the shouted lines that have Arabic text ([] when that is switched off or the keys are missing)."""
+    the shouted lines that have Arabic text ([] when that is switched off or the keys are missing). heard = the ids the voice
+    itself marks as shouted (shout_by_pitch); the style and the acting note count as well (is_shout)."""
     if enabled(fal_key, gemini_key):
         return None
     if not (settings()["shout"] and ready(fal_key, gemini_key)):
         return []
-    return [r["segment_id"] for r in rows if (r.get("arabic_text") or "").strip() and is_shout(r)]
+    heard = set(heard or ())
+    return [r["segment_id"] for r in rows if (r.get("arabic_text") or "").strip() and (r["segment_id"] in heard or is_shout(r))]
 
 
 def line_price(n_lines):

@@ -5196,6 +5196,60 @@ def _refund_all_lipsync(job, why):
     _save(job)
 
 
+def _line_pitches(job, rows):
+    """{segment_id: median pitch in Hz} of the lines' original voices, for the shouted-line rule (seed_acting.shout_by_pitch).
+    Measured once from the separated voices and kept in the job folder by each line's times, so asking the price again costs
+    nothing and nothing is written into the lines themselves. Lines without a steady pitch are left out. Never raises."""
+    out = {}
+    try:
+        wd = _wd(job)
+        cache_file = wd / "line_pitch.json"
+        try:
+            cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        except Exception:
+            cache = {}
+        vocals = next((p for p in (wd / "vocals_mono.wav", wd / "vocals.wav") if p.exists()), None)
+        new = False
+        if vocals is not None:
+            import soundfile as sf
+            with sf.SoundFile(str(vocals)) as f:
+                sr = f.samplerate
+                for r in rows:
+                    key = f"{float(r['start']):.2f}-{float(r['end']):.2f}"
+                    if key in cache:
+                        continue
+                    a, b = float(r["start"]) - pitch_check.EDGE_SEC, float(r["end"]) + pitch_check.EDGE_SEC
+                    hz = 0.0
+                    if b - a >= 0.2:
+                        f.seek(max(0, int(a * sr)))
+                        x = f.read(int((b - a) * sr), dtype="float32", always_2d=True)
+                        if x.size:
+                            n_, med_, _spread = pitch_check.line_pitch(x.mean(axis=1), sr)
+                            hz = round(float(med_), 1) if n_ >= pitch_check.MIN_VOICED_FRAMES else 0.0
+                    cache[key] = hz
+                    new = True
+        if new:
+            tmp = cache_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache), encoding="utf-8")
+            os.replace(tmp, cache_file)
+        for r in rows:
+            hz = cache.get(f"{float(r['start']):.2f}-{float(r['end']):.2f}")
+            if hz:
+                out[r["segment_id"]] = float(hz)
+    except Exception as ex:
+        print(f"[longdub] line pitches not measured: {type(ex).__name__}: {ex}")
+    return out
+
+
+def _shout_heard(job, rows):
+    """Ids of the lines the original VOICE marks as shouted (pitch far above the speaker's usual). [] when it cannot be measured."""
+    try:
+        genders = {s.get("id"): s.get("gender") for s in (job.get("speaker_list") or [])}
+        return seed_acting.shout_by_pitch(rows, _line_pitches(job, rows), genders)
+    except Exception:
+        return []
+
+
 def dub_price(job, cfg=None):
     """Exact price of the dubbing stage, from the text as it stands now."""
     cfg = cfg or _job_pricing(job)
@@ -5221,7 +5275,7 @@ def dub_price(job, cfg=None):
     clones = clone_each * len(used)
     merge = max(1, int(cfg.get("merge_credits", 1)))
     shorten = _shorten_reserve(cfg, job.get("duration") or 0) if lines else 0
-    acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY)      # None = every line (1.111.0); otherwise the shouted lines (1.119.0)
+    acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, rows))      # None = every line (1.111.0); otherwise the shouted lines (1.119.0)
     acting_lines = lines if acting_ids is None else len(acting_ids)
     acting = seed_acting.line_price(acting_lines)
     due = voice + clones + merge + shorten + acting
@@ -5349,7 +5403,8 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
         job["dub_plan"] = {"chars": price["chars"], "cpc": price["chars_per_credit"], "clone_each": price["clone_each"],
                            "merge": price["merge"], "lines": price["lines"], "shorten": int(price.get("shorten") or 0),
                            "acting": int(price.get("acting") or 0), "acting_per_line": seed_acting.settings()["per_line"],
-                           "acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY),      # None = every line
+                           "acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, read_segments(job))),      # None = every line
+                           "shout_ids": sorted(set(_shout_heard(job, read_segments(job))) | {r_["segment_id"] for r_ in read_segments(job) if seed_acting.is_shout(r_)}),
                            "speakers": [s["id"] for s in price["speakers_used"]], "confirmed_at": _now()}
         if lip_plan is not None:
             job["dub_plan"]["lipsync"] = lip_plan
@@ -5931,7 +5986,7 @@ def _level_voices(job, dub, rows):
             for it in items:
                 anchor = anchors.get(str(it.get("speaker")))
                 if (it.get("orig") is not None and it.get("dub") is not None and anchor is not None and it["orig"] > anchor
-                        and seed_acting.is_shout(by_row.get(it["key"]))):
+                        and (it["key"] in set((job.get("dub_plan") or {}).get("shout_ids") or []) or seed_acting.is_shout(by_row.get(it["key"])))):
                     g = voice_level.voice_gain(it["orig"], it["dub"], it.get("peak"), None, GAIN_MAX_DB, PEAK_CEIL_DB)
                     if g > float(dub["lines"][it["key"]].get("gain_db") or 0) + 0.05:
                         loud.append((it["key"], round(g - float(dub["lines"][it["key"]].get("gain_db") or 0), 1)))
@@ -6721,12 +6776,19 @@ def _run_dubbing(job):
         n = len(rows)
         paces_ = _row_paces(rows, **({"source_language": languages.get(job.get("source_language")).code} if languages.get(job.get("source_language")).code != "en" else {}))          # how fast each speaker really speaks (measured): a slow one is not fast-forwarded
         acting_futs, acting_pool = _start_acting(job, dub, rows, voice_for, loud_ref, d)      # film-like acting (1.111.0), in the background
+        shout_ids_ = set((job.get("dub_plan") or {}).get("shout_ids") or [])
+        if shout_ids_:
+            _ev(job, "shout_lines", "info", f"{len(shout_ids_)} line(s) are shouted in the original (pitch, style or acting note): "
+                + ", ".join(pitch_check._clock(float(r_["start"])) for r_ in rows if r_["segment_id"] in shout_ids_)[:900])
         for i, r in enumerate(rows):
             sid = r["segment_id"]
             if sid in dub["lines"] or sid in dub["failed"]:
                 continue
             _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Generating the Arabic voice (line {i + 1} of {n})...")
             tag = inworld_service.row_tag(r)
+            if sid in shout_ids_:          # 1.119.1: the standard voice is told to shout too (it is what stays when the film-like take is refused)
+                tag = inworld_service.with_shout(tag)
+                dub.setdefault("tags", {})[sid] = tag
             text = f"{tag}{r['arabic_text'].strip()}"
             gap_ = (float(rows[i + 1]["start"]) - float(r["end"])) if i + 1 < n else 99.0       # silence after the line: a long one is a real stop
             audio, err = _tts_with_retry(voice_for(r["speaker_id"]), text, r.get("waqf"), gap_, job.get("delivery_mode"))
