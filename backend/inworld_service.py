@@ -310,8 +310,36 @@ def ai_note(row) -> str:
     row = row or {}
     note = safe_note(row.get("acting"))
     if note and not row.get("emotion_set") and row.get("acting_for") == acting_key(row):
-        return note
+        return without_pace(note)
     return ""
+
+
+_SLOW_PACE = ("slowly", "drawn out", "hesitant", "stammering")
+
+
+def without_pace(note) -> str:
+    """An acting note without its parts about a slow pace ("cold, measured, each word deliberate" -> "cold"). 1.118.0: the
+    listener's notes are about the voice and the feeling; a word such as "measured" made the Arabic voice read at half speed
+    (Ali's film, 10 Dec 2026: 11 letters in 2.8 s), and the line was then reworded shorter or fast-forwarded to make up for it.
+    Only the AI's own note is cleaned; a direction the customer wrote is never changed."""
+    import line_check
+    keep = [p.strip() for p in str(note or "").split(",") if p.strip() and not line_check.slow_words(p)]
+    return ", ".join(keep)
+
+
+def plain_tag(emotion) -> str:
+    """The tag of the line's feeling alone: no acting note and no slow-pace tag. The first thing tried when a take came out slow."""
+    parts = [p.strip() for p in str(emotion or "").split(",") if p.strip() and p.strip().lower() not in _SLOW_PACE]
+    return instruction_tag(", ".join(parts))
+
+
+def wants_slow(row) -> bool:
+    """The customer asked for a slow reading of this line (their own direction says so, or they picked a slow-pace style)."""
+    import line_check
+    row = row or {}
+    if line_check.slow_words(safe_note(row.get("acting_user_note"))):
+        return True
+    return bool(row.get("emotion_set")) and any(p.strip().lower() in _SLOW_PACE for p in str(row.get("emotion") or "").split(","))
 
 
 def _with_pace(note, emotion) -> str:

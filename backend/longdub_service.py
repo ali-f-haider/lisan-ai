@@ -6215,6 +6215,75 @@ except Exception:
 # (a slightly cut end is better than a different sentence). Rewriting them halved their words (11 -> 5 letters).
 
 
+# 1.118.0: a take read unnaturally slowly never becomes a line without a fight. Measured on Ali's film (10 Dec 2026): normal takes
+# run at 8 to 10 Arabic letters a second, the slow ones at 4 to 6 (seg_81: 11 letters in 2.83 s), and the dub then reworded the
+# line shorter or fast-forwarded it to make up for the voice. A take is "slow" when it is under SLOW_TAKE_RATE AND longer than
+# the original line (a slow original has a long slot: there a slow Arabic is right). It is then spoken again with a plainer
+# instruction (see the callers' ladders); the fastest take is used, and a line that stays slow is reported, never hidden.
+SLOW_TAKE_RATE = 7.0          # Arabic letters a second, pauses included
+SLOW_TAKE_MIN_LETTERS = 8     # shorter lines (a shouted name) cannot be judged by their rate
+SLOW_TAKES = os.environ.get("LONGDUB_SLOW_TAKES", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _take_rate(arabic, meta):
+    raw = float((meta or {}).get("raw") or 0)
+    return (_ar_letters(arabic) / raw) if raw > 0 else 0.0
+
+
+def _slow_take(arabic, meta, slot):
+    """True when this take is read too slowly to be used as it is (see SLOW_TAKE_RATE)."""
+    try:
+        rate = _take_rate(arabic, meta)
+        return bool(SLOW_TAKES and _ar_letters(arabic) >= SLOW_TAKE_MIN_LETTERS and 0 < rate < SLOW_TAKE_RATE
+                    and float(meta.get("raw") or 0) > float(slot) * 1.05)
+    except Exception:
+        return False
+
+
+def _retake_slow(job, r, voice_id, tag, ladder, meta, raw, fit_wav, slot, room, loud_ref, start, gap, delivery_mode=None):
+    """Speaks a slow take again with each instruction of the ladder [(name, tag)] until one is not slow; the fastest take stays in
+    raw / fit_wav. Returns (meta, the tag of the take that is used). meta["slow_take"] says what happened; meta["slow"] is set
+    when every take was slow. Never raises: any trouble keeps the take there was."""
+    sid, arabic = r["segment_id"], r["arabic_text"].strip()
+    first = _take_rate(arabic, meta)
+    best, best_tag, used, tried = meta, tag, "first take", []
+    try:
+        for name, t in ladder:
+            audio, _err = _tts_with_retry(voice_id, f"{t}{arabic}", r.get("waqf"), gap, delivery_mode)
+            if audio is None:
+                tried.append(f"{name}: not spoken")
+                continue
+            raw2, fit2 = raw.with_name(raw.stem + ".again" + raw.suffix), fit_wav.with_name(fit_wav.stem + ".again.wav")
+            raw2.write_bytes(audio)
+            m2 = _fit_line(raw2, fit2, slot, room, loud_ref, start)
+            tried.append(f"{name}: {_take_rate(arabic, m2):.1f}")
+            if float(m2.get("raw") or 9e9) < float(best.get("raw") or 9e9):
+                os.replace(raw2, raw)
+                os.replace(fit2, fit_wav)
+                best, best_tag, used = m2, t, name
+            else:
+                for p in (raw2, fit2):
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
+            if not _slow_take(arabic, best, slot):
+                break
+    except Exception as ex:
+        print(f"[longdub] slow-take retake of {sid} stopped: {type(ex).__name__}: {ex}")
+    still = _slow_take(arabic, best, slot)
+    best["slow_take"] = {"first": round(first, 1), "rate": round(_take_rate(arabic, best), 1), "used": used, "tried": tried}
+    if still:
+        best["slow"] = True
+    try:
+        _ev(job, "slow_take", "failed" if still else "ok",
+            f"{sid} at {float(r['start']):.1f}s: {_ar_letters(arabic)} letters read at {first:.1f} a second (too slow, {float(meta.get('raw') or 0):.2f}s for a "
+            f"{float(slot):.2f}s line); spoken again -> " + "; ".join(tried) + f". Used: {used}" + (" -- STILL SLOW" if still else ""))
+    except Exception:
+        pass
+    return best, best_tag
+
+
 def _ar_letters(text):
     """Arabic letters of a text (no spaces, no tashkeel marks) -- a good measure of how long it takes to say."""
     return len(re.sub(r"[\s\u064B-\u065F\u0670\u0640]", "", text or ""))
@@ -6409,7 +6478,7 @@ def _no_cut_pass(job, dub, rows, total, voice_for, loud_ref, d, paces):
                 cur_text = (prev or {}).get("after") or r["arabic_text"]
                 rr = dict(r)
                 rr["arabic_text"] = cur_text
-                tag = inworld_service.row_tag(r)
+                tag = (dub.get("tags") or {}).get(sid, inworld_service.row_tag(r))        # (1.118.0: the instruction a slow take was retaken with)
                 gap_ = (float(rows[i + 1]["start"]) - float(r["end"])) if i + 1 < len(rows) else 99.0
                 slot = max(float(r["end"]) - float(r["start"]), 0.5)
                 cap_ = min(TEMPO_MAX, delivery.tempo_cap(paces.get(sid, "unknown")))
@@ -6654,6 +6723,15 @@ def _run_dubbing(job):
                     nxt = min(nxt, picture_cut)
             room = max(nxt - float(r["start"]), 0.05)
             meta = _fit_line(raw, d / "fit" / f"{sid}.wav", slot, room, loud_ref, float(r["start"]))
+            if _slow_take(r["arabic_text"], meta, slot) and not inworld_service.wants_slow(r):       # 1.118.0: read too slowly -> spoken again, plainer
+                plain_ = inworld_service.plain_tag(r.get("emotion"))
+                ladder_ = [(n_, t_) for n_, t_ in (("feeling only, no acting note", plain_), ("no instruction at all", "")) if t_ != tag] or [("the same again", tag)]
+                if len(ladder_) == 2 and ladder_[0][1] == ladder_[1][1]:
+                    ladder_ = ladder_[1:]
+                meta, tag = _retake_slow(job, r, voice_for(r["speaker_id"]), tag, ladder_, meta, raw, d / "fit" / f"{sid}.wav", slot, room, loud_ref,
+                                         float(r["start"]), gap_, job.get("delivery_mode"))
+                dub.setdefault("tags", {})[sid] = tag          # the rewording passes speak with the instruction that worked
+                text = f"{tag}{r['arabic_text'].strip()}"
             meta["voice_text"] = _voice_text(text, r.get("waqf"), gap_)
             new_text = None
             pace_ = paces_.get(sid, "unknown")
@@ -6712,6 +6790,19 @@ def _run_dubbing(job):
             dub.pop("overlap", None)
         _save(job)
         _level_voices(job, dub, rows)
+        try:      # 1.118.0: what the slow-take guard did, in one line; lines that stayed slow are named to the customer
+            _st = [(s_, m_) for s_, m_ in dub["lines"].items() if m_.get("slow_take")]
+            if _st:
+                _left = sorted(float(m_.get("start") or 0) for _s, m_ in _st if m_.get("slow"))
+                _ev(job, "slow_takes", "ok" if not _left else "partial",
+                    f"{len(_st)} line(s) were first read too slowly and spoken again; {len(_st) - len(_left)} now at a normal pace, {len(_left)} still slow"
+                    + (": at " + ", ".join(pitch_check._clock(t_) for t_ in _left[:20]) if _left else ""))
+                if _left:
+                    job.setdefault("warnings", []).append(
+                        f"{len(_left)} line(s) are still read slowly after several tries (at " + ", ".join(pitch_check._clock(t_) for t_ in _left[:8])
+                        + ("…" if len(_left) > 8 else "") + "). You can dub them again on the correction page.")
+        except Exception as ex_st:
+            print(f"[longdub] slow-take summary skipped: {ex_st}")
         _ev(job, "speech_generation", "ok" if not failed else "partial",
             f"{len(dub['lines'])} of {n} lines generated, {len(failed)} failed")
         try:     # how tight every line was (server log): letters, natural speech time, slot, room, speed-up

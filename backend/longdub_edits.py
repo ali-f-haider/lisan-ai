@@ -585,6 +585,16 @@ def run(job):
             meta = ld._fit_line(raw, fit / f'{sid}.wav', slot, room, ref, row['start'] if source else 0)
             if sid in (plan.get('acting_ids') or []):
                 meta = _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, row['start'] if source else 0)
+            # 1.118.0: a take read unnaturally slowly is spoken again (the same instruction once more, then the feeling alone);
+            # the fastest take is used. A customer who asked for a slow reading gets what they asked for.
+            if meta.get('engine') != 'seed' and ld._slow_take(row['arabic_text'], meta, slot) and not inworld_service.wants_slow(row):
+                tag0 = inworld_service.row_tag(row)
+                ladder = [('the same instruction again', tag0)]
+                if inworld_service.plain_tag(row.get('emotion')) != tag0:
+                    ladder.append(('feeling only, no acting note', inworld_service.plain_tag(row.get('emotion'))))
+                meta, used_tag = ld._retake_slow(job, row, voice, tag0, ladder, meta, raw, fit / f'{sid}.wav', slot, room, ref,
+                                                 row['start'] if source else 0, gap, parent.get('delivery_mode'))
+                voice_text = used_tag + row['arabic_text'].strip()
             # 1.114.0 (line_check): a take that would have its end cut gets one more try -- takes differ, and the second one often
             # fits. The shorter of the two is used. Then the take is measured (free) and its words are checked (in the background).
             retried = False
