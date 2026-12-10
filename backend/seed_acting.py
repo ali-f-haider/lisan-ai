@@ -59,13 +59,16 @@ def settings():
         workers = max(1, min(8, int(d.get("workers", DEFAULT_WORKERS))))
     except (TypeError, ValueError):
         workers = DEFAULT_WORKERS
-    return {"on": d.get("on") is True, "per_line": per_line, "workers": workers}
+    # "shout" (1.119.0): shouted lines of a long dub are acted like the original even while "on" is off. On unless switched off.
+    return {"on": d.get("on") is True, "shout": d.get("shout") is not False, "per_line": per_line, "workers": workers}
 
 
-def set_settings(on=None, per_line=None):
+def set_settings(on=None, per_line=None, shout=None):
     cur = settings()
     if on is not None:
         cur["on"] = bool(on)
+    if shout is not None:
+        cur["shout"] = bool(shout)
     if per_line is not None:
         try:
             cur["per_line"] = max(0, min(20, int(per_line)))
@@ -90,6 +93,38 @@ def ready(fal_key, gemini_key):
 def enabled(fal_key, gemini_key):
     """The admin switch is on and the keys are there: every line of a dub gets a take."""
     return settings()["on"] and ready(fal_key, gemini_key)
+
+
+# 1.119.0: shouted lines. Ali, 12 Dec 2026: "shouting and yelling is not in the same level or volume or acting enthusiasm as the
+# original". The standard voice only reads an instruction, so its shout is tame; the film-like take copies the real one. A line
+# counts as shouted when its style says so (the listener's label or the customer's own choice) or when its acting note does
+# ("shouting across the camp"). Loudness is NOT used: in a finished film mix a shout is hardly louder than a firm sentence
+# (measured on a whole part of Ali's film: the loudest lines, +5 to +7 dB, were calm ones such as "Tonight, then.").
+SHOUT_TAGS = ("shouting", "yelling", "screaming")
+_SHOUT_WORDS = re.compile(r"\b(shout(s|ed|ing)?|yell(s|ed|ing)?|scream(s|ed|ing)?|roar(s|ed|ing)?|bellow(s|ed|ing)?|holler(s|ed|ing)?|"
+                          r"cry(ing)? out|cries out|call(s|ed|ing)? out|battle cry|war cry|at the top of (his|her|their) (voice|lungs))\b", re.I)
+
+
+def is_shout(row):
+    """True when this line is shouted in the original, as far as its style and its acting note tell."""
+    try:
+        row = row or {}
+        tags = {p.strip().lower() for p in str(row.get("emotion") or "").split(",")}
+        if tags & set(SHOUT_TAGS):
+            return True
+        return bool(_SHOUT_WORDS.search(str(row.get("acting_user_note") or "")) or _SHOUT_WORDS.search(str(row.get("acting") or "")))
+    except Exception:
+        return False
+
+
+def auto_ids(rows, fal_key, gemini_key):
+    """Which lines of a dub get a film-like take by themselves: None = every line (the admin's main switch), otherwise the ids of
+    the shouted lines that have Arabic text ([] when that is switched off or the keys are missing)."""
+    if enabled(fal_key, gemini_key):
+        return None
+    if not (settings()["shout"] and ready(fal_key, gemini_key)):
+        return []
+    return [r["segment_id"] for r in rows if (r.get("arabic_text") or "").strip() and is_shout(r)]
 
 
 def line_price(n_lines):

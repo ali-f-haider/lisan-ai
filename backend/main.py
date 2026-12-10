@@ -5936,13 +5936,14 @@ def admin_seed_acting_get(request: Request):
 class AdminSeedActing(BaseModel):
     on: bool = False
     per_line: int = 1
+    shout: Optional[bool] = None      # 1.119.0: act the shouted lines of a long dub like the original (None = leave as it is)
 
 
 @app.post("/api/admin/seed_acting")
 def admin_seed_acting_post(body: AdminSeedActing, request: Request):
     if not _admin_check(request):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    st = seed_acting.set_settings(on=body.on, per_line=body.per_line)
+    st = seed_acting.set_settings(on=body.on, per_line=body.per_line, shout=body.shout)
     return {**st, "ready": seed_acting.ready(FAL_API_KEY, GEMINI_API_KEY)}
 
 

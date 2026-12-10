@@ -5221,7 +5221,9 @@ def dub_price(job, cfg=None):
     clones = clone_each * len(used)
     merge = max(1, int(cfg.get("merge_credits", 1)))
     shorten = _shorten_reserve(cfg, job.get("duration") or 0) if lines else 0
-    acting = seed_acting.line_price(lines) if seed_acting.enabled(FAL_API_KEY, GEMINI_API_KEY) else 0     # film-like acting (1.111.0)
+    acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY)      # None = every line (1.111.0); otherwise the shouted lines (1.119.0)
+    acting_lines = lines if acting_ids is None else len(acting_ids)
+    acting = seed_acting.line_price(acting_lines)
     due = voice + clones + merge + shorten + acting
     lip = lipsync_price(job, [r for r in rows if (r.get("arabic_text") or "").strip()], cfg)
     if lip:
@@ -5230,7 +5232,7 @@ def dub_price(job, cfg=None):
     dur = float(job.get("duration") or 0)
     d = _speed_factor("dubbing") * dur + DUB_BASE_SEC
     if acting:      # each take takes about 40 s (made, then checked word by word), a few at the same time (measured 1 Dec 2026)
-        d += lines * 45.0 / max(1, seed_acting.settings()["workers"])
+        d += acting_lines * 45.0 / max(1, seed_acting.settings()["workers"])
     lo = max(1, int(d * 0.7 / 60))
     hi = max(lo + 1, int(math.ceil(d * 1.6 / 60)))
     if lip:
@@ -5347,6 +5349,7 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
         job["dub_plan"] = {"chars": price["chars"], "cpc": price["chars_per_credit"], "clone_each": price["clone_each"],
                            "merge": price["merge"], "lines": price["lines"], "shorten": int(price.get("shorten") or 0),
                            "acting": int(price.get("acting") or 0), "acting_per_line": seed_acting.settings()["per_line"],
+                           "acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY),      # None = every line
                            "speakers": [s["id"] for s in price["speakers_used"]], "confirmed_at": _now()}
         if lip_plan is not None:
             job["dub_plan"]["lipsync"] = lip_plan
@@ -5923,6 +5926,21 @@ def _level_voices(job, dub, rows):
         job["voice_anchor"] = {str(k): v for k, v in anchors.items()}
         for sid, g in gains.items():
             dub["lines"][sid]["gain_db"] = round(g, 1)
+        try:      # 1.119.0: a shouted line that is louder than its speaker's usual level follows the original's level all the way up
+            loud = []
+            for it in items:
+                anchor = anchors.get(str(it.get("speaker")))
+                if (it.get("orig") is not None and it.get("dub") is not None and anchor is not None and it["orig"] > anchor
+                        and seed_acting.is_shout(by_row.get(it["key"]))):
+                    g = voice_level.voice_gain(it["orig"], it["dub"], it.get("peak"), None, GAIN_MAX_DB, PEAK_CEIL_DB)
+                    if g > float(dub["lines"][it["key"]].get("gain_db") or 0) + 0.05:
+                        loud.append((it["key"], round(g - float(dub["lines"][it["key"]].get("gain_db") or 0), 1)))
+                        dub["lines"][it["key"]]["gain_db"] = round(g, 1)
+            if loud:
+                _ev(job, "shout_levels", "info", f"{len(loud)} shouted line(s) follow the original's full level: "
+                    + ", ".join(f"{s_} +{d_} dB" for s_, d_ in loud[:30]))
+        except Exception as ex_sl:
+            print(f"[longdub] shouted-line levels skipped: {ex_sl}")
         names = {s["id"]: s.get("name") for s in (job.get("speaker_list") or [])}
         if stats:
             _ev(job, "voice_levels", "info", voice_level.describe(stats, names))
@@ -6098,9 +6116,12 @@ def _start_acting(job, dub, rows, voice_for, loud_ref, d):
         work.mkdir(parents=True, exist_ok=True)
         tp = seed_acting.pool()
         samples = {}
+        only = plan.get("acting_ids")                 # 1.119.0: None = every line; a list = only these (the shouted lines)
         for r in rows:
             sid = r["segment_id"]
             if sid in dub["lines"] or sid in dub["failed"] or sid in acting or not (r.get("arabic_text") or "").strip():
+                continue
+            if only is not None and sid not in only:
                 continue
             spid = r.get("speaker_id")
             if spid not in samples:
@@ -6112,7 +6133,8 @@ def _start_acting(job, dub, rows, voice_for, loud_ref, d):
                 continue
             futs[sid] = tp.submit(seed_acting.take, job["id"], r["arabic_text"], samples[spid], perf, work / f"take_{sid}.wav",
                                   FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""))
-        _ev(job, "acting_started", "info", f"{len(futs)} line(s) sent for the film-like acting, {len(samples)} voice sample(s)")
+        _ev(job, "acting_started", "info", f"{len(futs)} line(s) sent for the film-like acting" + (" (the shouted lines)" if only is not None else "")
+            + f", {len(samples)} voice sample(s)")
         return futs, tp
     except Exception as ex:
         print(f"[longdub] film-like acting not started: {type(ex).__name__}: {ex}")
