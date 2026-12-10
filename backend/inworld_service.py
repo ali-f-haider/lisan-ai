@@ -361,6 +361,11 @@ def row_tag(row) -> str:
     already turned into a short English note by acting_direction); otherwise the acting note the listener wrote from the original voice
     (1.96.0, Ali chose take B on 8 Nov 2026, see ai_note); each with the line's speed tag. Otherwise the tag of the line's emotion."""
     row = row or {}
+    if row.get("waqf") == "exact":
+        # 1.119.3: "As written" -- the voice gets the feeling only, never an acting note. A performed ending ("cold, clipped") made
+        # the voice end the last word with a sukoon although the fatha was written; with the feeling alone it reads the vowel
+        # (Ali tested it on the correction page, 13 Dec 2026, and Text to voice has always worked this way).
+        return instruction_tag(row.get("emotion"))
     note = safe_note(row.get("acting_user_note")) or ai_note(row)
     if note:
         return _with_pace(note, row.get("emotion"))
