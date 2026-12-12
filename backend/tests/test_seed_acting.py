@@ -100,7 +100,7 @@ class LongDubTests(unittest.TestCase):
         lip.start(); self.addCleanup(lip.stop)
         with mock.patch.object(seed_acting, "enabled", return_value=True), mock.patch.object(seed_acting, "line_price", side_effect=lambda n: n):
             e = ld.compute_estimate(150, {"chars_per_credit": 60})
-            self.assertEqual(e["acting"], 30)                       # 2.5 min x 12 lines
+            self.assertEqual(e["acting"], 39)                       # 2.5 min x 12 lines = 30, plus 30% room for second takes (1.123.0)
         with mock.patch.object(seed_acting, "enabled", return_value=False):
             self.assertNotIn("acting", ld.compute_estimate(150, {"chars_per_credit": 60}))
         job = {"id": "j", "dub_plan": {"acting": 10, "acting_per_line": 1}}

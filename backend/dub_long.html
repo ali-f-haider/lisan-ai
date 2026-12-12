@@ -309,7 +309,7 @@ var T = {
     estCloneRow: function (n, each) { return "Voice cloning: " + n + " speaker" + (n === 1 ? "" : "s") + " × " + each; }, estCloneSub: "Charged for each speaker whose voice is cloned",
     estMergeRow: "Final assembly", estMergeSub: "",
     estShortenRow: "Shortening long lines (at most)", estShortenSub: "Lines too long for their time are shortened without changing their meaning: 1 credit per line, the unused part is given back",
-    estActingRow: "Film-like acting (at most)", estActingSub: "Every line is acted again like the original actor, in the same voice, and checked word by word. A line that keeps the standard voice is given back",
+    estActingRow: "Film-like acting (at most)", estActingSub: "Every line is acted again like the original actor, in the same voice, and checked word by word. A line that has to be acted a second time to fit its time counts twice. Whatever is not used is given back",
     estTotal: "Estimated total",
     estTimes: function (t) {
       return "⏱ Estimated waiting time: analysis about " + t.analysis_min + "–" + t.analysis_max + " min, then dubbing about " + t.dub_min + "–" + t.dub_max + " min after you confirm" +
@@ -402,7 +402,8 @@ var T = {
     saving: "Saving…", saved: "All changes saved ✓", saveFailed: "Couldn't save — trying again…",
     retranslate: "Translate again", retranslating: "Translating…", retranslateFail: "We couldn't translate this just now. Please try again.",
     tashkeel: "Tashkeel", tashkeelWorking: "Adding…", tashkeelFail: "We couldn't add the diacritics just now. Please try again.",
-    tashkeelHint: "Adds the vowel marks (tashkeel) to the words of this line that have none.",
+    tashkeelHint: "Adds the missing vowel marks (tashkeel) to the words of this line; marks you set yourself are kept.",
+    tashkeelComplete: "Every word of this line already has its tashkeel, so nothing was added. To have a word done again, delete its marks first.",
     waqfLabel: "Line ending", waqfAuto: "Auto", waqfStop: "Stop", waqfJoin: "Join", waqfExact: "As written",
     waqfHint: "How the voice ends this line: Auto decides from the punctuation and the pause after it; Stop ends it as a full stop; Join lets it flow into the next line; As written reads every word exactly as it is written, also before a comma and at the end; for this the voice gets only the style, not the \"How it is said\" note. The text itself is never changed.",
     tutHeading: "🎬 Video tutorial: how to dub a long video", tutNote: "A step-by-step video guide to the whole process.",
@@ -425,7 +426,7 @@ var T = {
     priceTashkeel: function (n) { return "✍️ Tashkeel was added to " + n + " line" + (n === 1 ? "" : "s") + " that had none. Check the lines above and the new price."; },
     priceLines: function (n, chars) { return n + " lines · " + chars + " characters of Arabic"; },
     priceVoice: "Arabic voice generation", priceClones: function (n, each) { return "Voice cloning: " + n + " speaker" + (n === 1 ? "" : "s") + " × " + each; },
-    priceMerge: "Final assembly", priceShorten: "Shortening long lines (at most; the unused part is given back)", priceActing: "Film-like acting (at most; lines that keep the standard voice are given back)", priceDue: "To pay now", priceAlready: function (n) { return "Already paid (estimate, analysis and processing): " + n; },
+    priceMerge: "Final assembly", priceShorten: "Shortening long lines (at most; the unused part is given back)", priceActing: "Film-like acting (at most; a line acted a second time counts twice; whatever is not used is given back)", priceDue: "To pay now", priceAlready: function (n) { return "Already paid (estimate, analysis and processing): " + n; },
     priceLipRow: function (l) { return "Lip-sync: " + l.clips + " clip" + (l.clips === 1 ? "" : "s") + ", " + l.seconds + " s × " + l.per_sec + (l.resolution ? " · " + l.resolution.replace("P", "p") : ""); },
     priceLipShort: function (n) { return "ℹ️ " + n + " very short speaking moment(s) between clips cannot be lip-synced and keep the original picture."; },
     priceLipNone: "ℹ️ No stretch of speech is long enough to be lip-synced, so nothing is charged for lip-sync.",
@@ -615,7 +616,7 @@ var T = {
     estCloneRow: function (n, each) { return "استنساخ الأصوات: " + n + " متحدثين × " + each; }, estCloneSub: "يُحتسب لكل متحدث يُستنسخ صوته",
     estMergeRow: "التجميع النهائي", estMergeSub: "",
     estShortenRow: "تقصير الأسطر الطويلة (حدّ أقصى)", estShortenSub: "الأسطر الأطول من وقتها تُختصر دون تغيير معناها: رصيد واحد لكل سطر، ويُردّ ما لا يُستخدم",
-    estActingRow: "أداء تمثيلي كالأصل (حدّ أقصى)", estActingSub: "يُعاد أداء كل سطر كما أدّاه الممثل الأصلي، بالصوت نفسه، ويُراجَع كلمةً كلمة. ويُردّ رصيد أي سطر يبقى بالصوت العادي",
+    estActingRow: "أداء تمثيلي كالأصل (حدّ أقصى)", estActingSub: "يُعاد أداء كل سطر كما أدّاه الممثل الأصلي، بالصوت نفسه، ويُراجَع كلمةً كلمة. والسطر الذي يُعاد أداؤه مرة ثانية ليناسب وقته يُحسب مرتين. ويُردّ كل ما لا يُستخدم",
     estTotal: "الإجمالي المقدَّر",
     estTimes: function (t) {
       return "⏱ وقت الانتظار المقدَّر: التحليل نحو " + t.analysis_min + "–" + t.analysis_max + " دقيقة، ثم الدبلجة نحو " + t.dub_min + "–" + t.dub_max + " دقيقة بعد تأكيدك" +
@@ -708,7 +709,8 @@ var T = {
     saving: "جارٍ الحفظ…", saved: "تم حفظ كل التعديلات ✓", saveFailed: "تعذّر الحفظ — نحاول مجدداً…",
     retranslate: "أعد الترجمة", retranslating: "جارٍ الترجمة…", retranslateFail: "تعذّرت الترجمة الآن. حاول مرة أخرى.",
     tashkeel: "تشكيل", tashkeelWorking: "جارٍ التشكيل…", tashkeelFail: "تعذّر إضافة التشكيل الآن. حاول مرة أخرى.",
-    tashkeelHint: "يضيف التشكيل إلى كلمات هذا السطر التي لا تحمل تشكيلاً.",
+    tashkeelHint: "يضيف علامات التشكيل الناقصة إلى كلمات هذا السطر، ويُبقي العلامات التي وضعتها بنفسك.",
+    tashkeelComplete: "كل كلمات هذا السطر مشكّلة، فلم يُضف شيء. لإعادة تشكيل كلمة، احذف علاماتها أولاً.",
     waqfLabel: "نهاية السطر", waqfAuto: "تلقائي", waqfStop: "وقف", waqfJoin: "وصل", waqfExact: "كما كُتب",
     waqfHint: "كيف ينطق الصوت نهاية السطر: تلقائي يقرّر من علامات الترقيم والوقفة بعده؛ وقف ينهيه كوقفة تامة؛ وصل يتركه متصلاً بالسطر التالي؛ كما كُتب يقرأ كل كلمة كما كُتبت تمامًا، حتى قبل الفاصلة وفي آخر الجملة؛ ولهذا يأخذ الصوت الأسلوب فقط دون ملاحظة «كيف تُقال الجملة». النص نفسه لا يتغيّر.",
     tutHeading: "🎬 شرح بالفيديو: كيف تدبلج فيديو طويلاً", tutNote: "شرح خطوة بخطوة لكل مراحل العملية.",
@@ -731,7 +733,7 @@ var T = {
     priceTashkeel: function (n) { return "✍️ أُضيف التشكيل إلى " + n + " سطراً لم يكن فيه تشكيل. راجع الأسطر أعلاه والسعر الجديد."; },
     priceLines: function (n, chars) { return n + " سطر · " + chars + " حرفاً عربياً"; },
     priceVoice: "توليد الصوت العربي", priceClones: function (n, each) { return "استنساخ الأصوات: " + n + " متحدثين × " + each; },
-    priceMerge: "التجميع النهائي", priceShorten: "تقصير الأسطر الطويلة (حدّ أقصى؛ يُردّ ما لا يُستخدم)", priceActing: "أداء تمثيلي كالأصل (حدّ أقصى؛ يُردّ رصيد الأسطر التي تبقى بالصوت العادي)", priceDue: "المطلوب الآن", priceAlready: function (n) { return "المدفوع مسبقاً (التقدير + التحليل + المعالجة): " + n; },
+    priceMerge: "التجميع النهائي", priceShorten: "تقصير الأسطر الطويلة (حدّ أقصى؛ يُردّ ما لا يُستخدم)", priceActing: "أداء تمثيلي كالأصل (حدّ أقصى؛ السطر الذي يُعاد أداؤه مرة ثانية يُحسب مرتين؛ ويُردّ ما لا يُستخدم)", priceDue: "المطلوب الآن", priceAlready: function (n) { return "المدفوع مسبقاً (التقدير + التحليل + المعالجة): " + n; },
     priceLipRow: function (l) { return "مزامنة الشفاه: " + l.clips + " مقطعاً، " + l.seconds + " ث × " + l.per_sec + (l.resolution ? " · " + l.resolution.replace("P", "p") : ""); },
     priceLipShort: function (n) { return "ℹ️ " + n + " لحظة كلام قصيرة جداً بين المقاطع لا يمكن مزامنة شفاهها وتبقى بالصورة الأصلية."; },
     priceLipNone: "ℹ️ لا توجد فترة كلام طويلة بما يكفي لمزامنة الشفاه، فلا يُحتسب شيء لمزامنة الشفاه.",
@@ -2744,6 +2746,7 @@ function buildRow(s) {
     flushSave().then(function () { return api("POST", "/api/longdub/" + cur.id + "/tashkeel", { segment_id: s.segment_id }); }).then(function (r) {
       btnTash.disabled = false; btnTash.textContent = "حَ";
       if (!r.ok) { alertMsg(safeErr(r.data.error, T.tashkeelFail)); return; }
+      if (r.data.complete) { alertMsg(T.tashkeelComplete); return; }       // 1.119.4: never silent
       s.arabic_text = r.data.arabic_text || s.arabic_text; ar.value = s.arabic_text; autosize(ar); pricePreview = null;
       ar.classList.toggle("missing", !ar.value.trim()); cnt.textContent = T.chars(ar.value.length); updateCount();
     }).catch(function () { btnTash.disabled = false; btnTash.textContent = "حَ"; });

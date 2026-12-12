@@ -104,7 +104,7 @@ class Wiring(unittest.TestCase):
     def test_price_plan_takes_and_levels_all_use_the_same_choice(self):
         service = (ROOT / "longdub_service.py").read_text(encoding="utf-8")
         self.assertIn("acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY", service)
-        self.assertIn("acting = seed_acting.line_price(acting_lines)", service)
+        self.assertIn("acting = seed_acting.line_price(acting_lines + int(math.ceil(acting_lines * ACT_RETAKE_SHARE)))", service)
         self.assertIn('"acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY', service)
         self.assertIn("if only is not None and sid not in only:", service)
         self.assertIn("voice_level.voice_gain(it[\"orig\"], it[\"dub\"], it.get(\"peak\"), None, GAIN_MAX_DB, PEAK_CEIL_DB)", service)

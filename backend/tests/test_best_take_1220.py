@@ -76,3 +76,31 @@ class ShortenToOriginal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecondTakes(unittest.TestCase):
+    def test_refund_counts_second_takes(self):
+        job = {"id": "j", "dub_plan": {"acting": 10, "acting_per_line": 2}}
+        dub = {"acting": {"a": "seed", "b": "seed"}, "lines": {"a": {}, "b": {}}, "acting_again": ["a"]}
+        got = {}
+        with patch.object(ld, "_remaining", lambda job, kind: 99), \
+             patch.object(ld, "_refund", lambda job, uid, n, kind, why: got.setdefault("n", n) or True), \
+             patch.object(ld, "_ev", lambda *a, **k: None):
+            ld._acting_refund(job, "u", dub)
+        self.assertEqual(got.get("n"), 4)        # 10 reserved; 2 lines + 1 second take = 6 used
+
+    def test_stretched_original_for_seed(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); (d / "acting").mkdir()
+            sample = d / "s.wav"; perf = d / "p.wav"
+            sample.write_bytes(tone(d / "s.wav", 3, 200)); perf.write_bytes(tone(d / "p.wav", 2.0, 300))
+            dub = {"acting_inputs": {"x": [str(sample), str(perf)]}}
+            seen = {}
+            def take(job_id, text, vs, pf, out, *a, **kw):
+                seen["perf"] = pf
+                return {"ok": False, "status": "error", "usd": 0}
+            with patch.object(seed_acting, "take", take):
+                ld._acting_again({"id": "j"}, dub, {"segment_id": "x", "start": 0.0}, "نص", {}, 1.0, 1.5, 1.0, None, d, stretch=1.5)
+            self.assertTrue(str(seen["perf"]).endswith("_slow.mp3"))
+            self.assertAlmostEqual(seed_acting._dur(seen["perf"]), 3.0, delta=0.2)
+            self.assertEqual(dub["acting_again"], ["x"])

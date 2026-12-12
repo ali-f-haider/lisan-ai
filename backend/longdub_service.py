@@ -5339,7 +5339,7 @@ def dub_price(job, cfg=None):
     shorten = _shorten_reserve(cfg, job.get("duration") or 0) if lines else 0
     acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, rows))      # None = every line (1.111.0); otherwise the shouted lines (1.119.0)
     acting_lines = lines if acting_ids is None else len(acting_ids)
-    acting = seed_acting.line_price(acting_lines)
+    acting = seed_acting.line_price(acting_lines + int(math.ceil(acting_lines * ACT_RETAKE_SHARE)))     # 1.123.0: room for second takes
     due = voice + clones + merge + shorten + acting
     lip = lipsync_price(job, [r for r in rows if (r.get("arabic_text") or "").strip()], cfg)
     if lip:
@@ -6237,6 +6237,12 @@ def _shorten_reserve(cfg, duration_sec):
     return int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * rate)) if rate else 0
 
 
+# 1.123.0: a line acted a second time (shortened to fit, or acted to a slowed-down original) is charged once more; the price
+# keeps room for this share of the lines and gives back what is not used (Ali, 12 Dec 2026: "the price has to be changed also").
+try:
+    ACT_RETAKE_SHARE = min(1.0, max(0.0, float(os.environ.get("LONGDUB_ACT_RETAKE_SHARE") or 0.3)))
+except ValueError:
+    ACT_RETAKE_SHARE = 0.3
 ACTING_EST_LINES_PER_MIN = 12      # lines per minute assumed in the first estimate (The Switch: 26 lines in 2:15)
 ACTING_WAIT_SEC = 2 * seed_acting.CALL_TIMEOUT_SEC + 120
 
@@ -6245,7 +6251,8 @@ def _acting_estimate(duration_sec):
     """Credits for the film-like acting in the first estimate (before the lines exist): about 12 lines a minute."""
     if not seed_acting.enabled(FAL_API_KEY, GEMINI_API_KEY):
         return 0
-    return seed_acting.line_price(int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * ACTING_EST_LINES_PER_MIN)))
+    n_ = int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * ACTING_EST_LINES_PER_MIN))
+    return seed_acting.line_price(n_ + int(math.ceil(n_ * ACT_RETAKE_SHARE)))
 
 
 def _seed_too_slow(arabic, slot):
@@ -6337,7 +6344,7 @@ def _use_acting(job, dub, sid, fut, meta, slot, room, cap, loud_ref, d, start):
     return _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start)
 
 
-def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d):
+def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d, stretch=None):
     """1.120.0: one more film-like take, of a SHORTER wording of the line (the line was shortened to fit its time). Before, a
     shortened line always kept the standard voice; with every line acted, that put Lisan's copied voice back in the middle of
     the speaker's own one. Uses the samples _start_acting made. Returns the metadata of the take that is used. Never raises."""
@@ -6349,6 +6356,18 @@ def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d):
         if not (sample and perf and Path(sample).exists() and Path(perf).exists()):
             acting[sid] = "line shortened"
             return meta
+        if stretch and stretch > 1.02:
+            # 1.123.0: no shorter wording reaches the original's length. The actor's line is played slower (same pitch) so Seed
+            # gets the time the Arabic needs and does not drop words; the take is then sped back up to fit (Ali, 12 Dec 2026:
+            # "as an exception, can we fastforward these lines and present it to seedaudio").
+            slow_ = Path(perf).with_name(Path(perf).stem + "_slow.mp3")
+            ffmpeg_utils.run_ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(perf), "-af",
+                                     f"atempo={1.0 / min(stretch, ACT_STRETCH_MAX):.4f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(slow_)])
+            if slow_.exists():
+                perf = str(slow_)
+        again = dub.setdefault("acting_again", [])
+        if sid not in again:
+            again.append(sid)        # 1.123.0: a second acted take is charged once more (the price reserves room for it)
         res = seed_acting.take(job["id"], text, Path(sample), Path(perf), d / "acting" / f"take_{sid}_short.wav",
                                FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""), keep_last=True,
                                too_slow=_seed_too_slow(text, slot))
@@ -6358,6 +6377,7 @@ def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d):
         return meta
 
 
+ACT_STRETCH_MAX = 1.6      # 1.123.0: the actor's line is played at most this much slower for Seed (then sped back up)
 # 1.122.0: a film-like take follows the actor's timing, so Arabic that needs more time than the original line made Seed drop words
 # at the end (Ali's part 2a: «مِنْ تُرَابٍ», «رَبِّي», «عَلِيُّ» missing; each of those lines needed 1.3 to 2.1 times the original's
 # length). Ali, 12 Dec 2026: "adapt the shortening to be exact as seedaudio wants it ... not exceeding its length". A line whose
@@ -6436,7 +6456,8 @@ def _acting_refund(job, uid, dub):
     later = set((dub.get("nocut") or {}).get("rephrased") or []) | {s for s, v in (dub.get("rephrased") or {}).items()
                                                                      if not (isinstance(v, dict) and v.get("seed"))}
     acted = [s for s, v in (dub.get("acting") or {}).items() if v == "seed" and s not in later and s in dub.get("lines", {})]
-    used = min(reserve, len(acted) * per)
+    twice = [s for s in (dub.get("acting_again") or []) if s in acted]           # 1.123.0: acted a second time
+    used = min(reserve, (len(acted) + len(twice)) * per)
     back = reserve - used
     reasons = {}
     for s, v in (dub.get("acting") or {}).items():
@@ -6451,7 +6472,7 @@ def _acting_refund(job, uid, dub):
     if _remaining(job, "dub") >= back and _refund(job, uid, back, "dub", "acting_unused"):
         dub["acting_settled"] = True
         dub["acting_refund"] = back
-        _ev(job, "acting_done", "ok", f"{len(acted)} line(s) acted like the original ({used} credits); {back} of {reserve} credits back"
+        _ev(job, "acting_done", "ok", f"{len(acted)} line(s) acted like the original, {len(twice)} of them twice ({used} credits); {back} of {reserve} credits back"
             + (f"; kept the standard voice: {why}" if why else ""), back)
     else:
         _ev(job, "acting_done", "failed", f"{back} credits not yet confirmed; retried on the next run")
@@ -7021,7 +7042,17 @@ def _run_dubbing(job):
                 meta, new_text = _rephrase_to_fit(job, r, tag, meta, slot, room, voice_for(r["speaker_id"]), loud_ref, d, cap=cap_, gap=gap_, rows_all=rows,
                                                   target=slot if act_long_ else None)
                 meta["pace"] = pace_
-            if sid in acting_futs:
+            still_long_ = act_long_ and float(meta.get("raw") or 0) > slot * ACT_LENGTH_SLACK
+            if sid in acting_futs and still_long_:
+                # 1.123.0: even the shortest wording needs more time than the actor's line: act it to a slowed-down original
+                acting_futs.pop(sid).cancel()
+                _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Acting the line like the original (line {i + 1} of {n})...")
+                meta = _acting_again(job, dub, r, new_text or r["arabic_text"], meta, slot, room, cap_, loud_ref, d,
+                                     stretch=float(meta.get("raw") or 0) / max(slot, 0.3))
+                if new_text is not None:
+                    meta["voice_text"] = _voice_text(f"{tag}{new_text}", r.get("waqf"), gap_)
+                meta["pace"] = pace_
+            elif sid in acting_futs:
                 if new_text is None:
                     _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Acting the line like the original (line {i + 1} of {n})...")
                     meta = _use_acting(job, dub, sid, acting_futs.pop(sid), meta, slot, room, cap_, loud_ref, d, float(r["start"]))
