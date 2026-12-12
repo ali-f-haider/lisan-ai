@@ -3883,6 +3883,60 @@ def _word_needs_tashkeel(w):
     return len(_AR_LETTER.findall(w)) >= 2 and not _MARK_RE.search(w)
 
 
+# 1.119.4: the Tashkeel BUTTON also completes a word that carries only some of its marks (Ali, 11 Dec 2026: he set the ending of
+# a word, pressed the button and nothing happened, because one mark made the word count as done). The automatic pass is unchanged.
+_ALEF_LIKE = set("\u0627\u0622\u0671\u0649")        # alef, alef madda, alef wasla, alef maqsura: never carry a vowel of their own
+_NORM_ALEF = str.maketrans({"\u0623": "\u0627", "\u0625": "\u0627", "\u0622": "\u0627", "\u0671": "\u0627"})
+TASHKEEL_COMPLETE = "tashkeel_complete"              # what the buttons answer when every word already has its tashkeel
+
+
+def _units(word):
+    """[[character, its marks]] of a word: every mark is attached to the character before it."""
+    out = []
+    for ch in word:
+        if _MARK_RE.match(ch) and out:
+            out[-1][1] += ch
+        else:
+            out.append([ch, ""])
+    return out
+
+
+def _missing_marks(word):
+    """How many letters of a word lack a mark they would carry in full tashkeel. Letters that are left bare in full tashkeel are
+    not counted: alef forms, the waw of a long u after damma, the yaa of a long i after kasra, and the lam of the article."""
+    letters = [u for u in _units(word) if _AR_LETTER.match(u[0]) and u[0] != "\u0640"]
+    missing = 0
+    for i, (ch, mk) in enumerate(letters):
+        if mk or ch in _ALEF_LIKE:
+            continue
+        prev = letters[i - 1][1] if i else ""
+        if (ch == "\u0648" and "\u064F" in prev) or (ch == "\u064A" and "\u0650" in prev):
+            continue
+        if ch == "\u0644" and 0 < i <= 3 and letters[i - 1][0] in ("\u0627", "\u0671"):
+            continue
+        missing += 1
+    return missing
+
+
+def _word_partial(w):
+    """An Arabic word that carries some marks but clearly not all (two or more letters still lack theirs)."""
+    return len(_AR_LETTER.findall(w)) >= 2 and bool(_MARK_RE.search(w)) and _missing_marks(w) >= 2
+
+
+def button_needs_tashkeel(text):
+    """True when the Tashkeel button has something to do on this line: a word without marks, or one with only some."""
+    return any(_word_needs_tashkeel(w) or _word_partial(w) for w in (text or "").split())
+
+
+def _complete_word(mine, theirs):
+    """`mine` with the marks of `theirs` added on the letters that have none; every mark of `mine` stays. None when the letters differ."""
+    a, b = _units(mine), _units(theirs)
+    if len(a) != len(b) or any(x[0].translate(_NORM_ALEF) != y[0].translate(_NORM_ALEF) for x, y in zip(a, b)):
+        return None
+    # a bare alef the AI wrote with its hamza (أ / إ) takes the hamza: correct spelling, as for words that had no marks
+    return "".join((y[0] if x[0] == "\u0627" and y[0] in "\u0623\u0625" else x[0]) + (x[1] or y[1]) for x, y in zip(a, b))
+
+
 def needs_tashkeel(text):
     """True when the automatic pass (price / confirm) should add tashkeel to this line. A line that already carries
     tashkeel (added by the user, by the Tashkeel button or by the translation) is left exactly as it is."""
@@ -3905,12 +3959,12 @@ def tashkeel_line(job, segment_id):
     text = (r.get("arabic_text") or "").strip()
     if not text:
         return False, "There is no Arabic text on this line yet.", None
-    if not any(_word_needs_tashkeel(w) for w in text.split()):
-        return True, "", r["arabic_text"]          # already fully marked: nothing to do
+    if not button_needs_tashkeel(text):
+        return True, TASHKEEL_COMPLETE, r["arabic_text"]          # already fully marked: nothing to do (the page says so)
     got = None
     for attempt in range(2):
         try:
-            got = gemini_service.add_tashkeel_lines(job["id"], [{"segment_id": segment_id, "arabic_text": text}], GEMINI_API_KEY)
+            got = gemini_service.add_tashkeel_lines(job["id"], [{"segment_id": segment_id, "arabic_text": text}], GEMINI_API_KEY, complete=True)
         except Exception as ex:
             print(f"[longdub] tashkeel button failed (attempt {attempt + 1}): {ex}")
             got = None
@@ -3919,7 +3973,7 @@ def tashkeel_line(job, segment_id):
         time.sleep(1.5)
     if got is None:
         return False, "We couldn't add the diacritics just now. Please try again in a moment.", None
-    new = merge_tashkeel(text, got.get(segment_id, ""))
+    new = merge_tashkeel(text, got.get(segment_id, ""), complete=True)
     if new == text:
         return False, "The diacritics could not be added to this line. Please try again.", None
     with _lock_for(job["id"]):
@@ -3934,9 +3988,10 @@ def tashkeel_line(job, segment_id):
     return True, "", new
 
 
-def merge_tashkeel(original, returned):
+def merge_tashkeel(original, returned, complete=False):
     """Original text with tashkeel taken from `returned` for the words that
-    had none. Returns the new text (== original when nothing could be used)."""
+    had none (and, with complete=True, the missing marks of the words that had
+    only some). Returns the new text (== original when nothing could be used)."""
     parts = re.split(r"(\s+)", original)
     words = [x for x in returned.split()] if isinstance(returned, str) else []
     toks = [x for x in parts[0::2] if x != ""]
@@ -3951,6 +4006,8 @@ def merge_tashkeel(original, returned):
         cand = next(it)
         if _word_needs_tashkeel(part) and _same_letters(cand, part) and _MARK_RE.search(cand):
             out.append(cand)
+        elif complete and _word_partial(part) and _same_letters(cand, part):
+            out.append(_complete_word(part, cand) or part)
         else:
             out.append(part)
     return "".join(out)
@@ -5620,7 +5677,8 @@ def _clone_sample(job, spid, rows, out_dir):
         _un = set(unheard_ids(job, rows))
     except Exception:
         pass
-    cands.sort(key=lambda r: (r.get("segment_id") in _un, -(r["end"] - r["start"])))
+    raised = _raised_ids(job, rows, spid, cands)
+    cands.sort(key=lambda r: (r.get("segment_id") in _un, r.get("segment_id") in raised, -(r["end"] - r["start"])))
     parts, acc = [], 0.0
     for r in cands:
         if acc >= 20.0:
@@ -5657,6 +5715,25 @@ def _clone_sample(job, spid, rows, out_dir):
         except Exception:
             pass
     return final, acc
+
+
+RAISED_PITCH = 1.3      # 1.120.0: a line this much higher than the speaker's usual pitch is raised (calling out, shouting)
+
+
+def _raised_ids(job, rows, spid, cands):
+    """1.120.0: the ids of this speaker's lines spoken clearly above his usual pitch. Ali's film, part 2a: Mohammad's longest
+    lines were him calling out to Quraysh (about 200 Hz against his usual 90-110 Hz), so the voice sample, built from the
+    longest lines, was 17 of 21 seconds of a raised voice. Those lines now come last; they are still used when nothing else is
+    there. Never raises."""
+    try:
+        hz = _line_pitches(job, rows)
+        mine = sorted(hz[r["segment_id"]] for r in rows if r.get("speaker_id") == spid and hz.get(r["segment_id"]))
+        if len(mine) < 3:
+            return set()
+        usual = mine[len(mine) // 2]
+        return {r["segment_id"] for r in cands if hz.get(r["segment_id"], 0) > RAISED_PITCH * usual}
+    except Exception:
+        return set()
 
 
 def _clone_with_retry(name, wav, source_language="en"):
@@ -6163,6 +6240,24 @@ def _acting_estimate(duration_sec):
     return seed_acting.line_price(int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * ACTING_EST_LINES_PER_MIN)))
 
 
+def _own_voice(job, spid, rows, work):
+    """1.120.0: the speaker's own voice from the film for the film-like acting (seed_acting.own_voice_sample): the sample his
+    voice copy was made from (editrefs), or, for a speaker who had too little speech for a copy, what there is of it. None when
+    there is too little; then Lisan's voice of that speaker is the sample, as before. Never raises."""
+    try:
+        import seed_acting
+        ref = job_dir(job["id"]) / "editrefs" / f"{spid}.wav"
+        if not ref.exists():
+            wav, _secs = _clone_sample(job, spid, rows, work)
+            if wav is None:
+                return None
+            ref = wav
+        return seed_acting.own_voice_sample(ref, work / f"own_{spid}.mp3")
+    except Exception as ex:
+        print(f"[longdub] own voice sample not made for {spid}: {type(ex).__name__}: {ex}")
+        return None
+
+
 def _start_acting(job, dub, rows, voice_for, loud_ref, d):
     """Film-like acting (1.111.0, seed_acting): one take per line, made in the background while the voices are made.
     Returns ({segment: future}, pool) -- ({}, None) when it is off for this job. Never raises."""
@@ -6176,6 +6271,8 @@ def _start_acting(job, dub, rows, voice_for, loud_ref, d):
         work.mkdir(parents=True, exist_ok=True)
         tp = seed_acting.pool()
         samples = {}
+        own = 0
+        inputs = dub.setdefault("acting_inputs", {})       # 1.120.0: segment -> [voice sample, original line], for a take of a shortened line
         only = plan.get("acting_ids")                 # 1.119.0: None = every line; a list = only these (the shouted lines)
         for r in rows:
             sid = r["segment_id"]
@@ -6185,16 +6282,21 @@ def _start_acting(job, dub, rows, voice_for, loud_ref, d):
                 continue
             spid = r.get("speaker_id")
             if spid not in samples:
-                samples[spid] = seed_acting.voice_sample(
-                    lambda t, v=voice_for(spid): _tts_with_retry(v, t, "auto", 99.0, job.get("delivery_mode"))[0], work / f"voice_{spid}.mp3")
+                samples[spid] = _own_voice(job, spid, rows, work)
+                if samples[spid]:
+                    own += 1
+                else:
+                    samples[spid] = seed_acting.voice_sample(
+                        lambda t, v=voice_for(spid): _tts_with_retry(v, t, "auto", 99.0, job.get("delivery_mode"))[0], work / f"voice_{spid}.mp3")
             perf = seed_acting.original_clip(loud_ref, r["start"], r["end"], work / f"orig_{sid}.mp3")
             if not samples[spid] or not perf:
                 acting[sid] = "no sample"
                 continue
+            inputs[sid] = [str(samples[spid]), str(perf)]
             futs[sid] = tp.submit(seed_acting.take, job["id"], r["arabic_text"], samples[spid], perf, work / f"take_{sid}.wav",
                                   FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""))
         _ev(job, "acting_started", "info", f"{len(futs)} line(s) sent for the film-like acting" + (" (the shouted lines)" if only is not None else "")
-            + f", {len(samples)} voice sample(s)")
+            + f", {len(samples)} voice sample(s) ({own} from the speaker's own voice in the film)")
         return futs, tp
     except Exception as ex:
         print(f"[longdub] film-like acting not started: {type(ex).__name__}: {ex}")
@@ -6210,6 +6312,32 @@ def _use_acting(job, dub, sid, fut, meta, slot, room, cap, loud_ref, d, start):
     except Exception as ex:
         acting[sid] = f"no take ({type(ex).__name__})"
         return meta
+    return _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start)
+
+
+def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d):
+    """1.120.0: one more film-like take, of a SHORTER wording of the line (the line was shortened to fit its time). Before, a
+    shortened line always kept the standard voice; with every line acted, that put Lisan's copied voice back in the middle of
+    the speaker's own one. Uses the samples _start_acting made. Returns the metadata of the take that is used. Never raises."""
+    import seed_acting
+    sid = r["segment_id"]
+    acting = dub.setdefault("acting", {})
+    try:
+        sample, perf = (dub.get("acting_inputs") or {}).get(sid) or (None, None)
+        if not (sample and perf and Path(sample).exists() and Path(perf).exists()):
+            acting[sid] = "line shortened"
+            return meta
+        res = seed_acting.take(job["id"], text, Path(sample), Path(perf), d / "acting" / f"take_{sid}_short.wav",
+                               FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""))
+        return _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, float(r["start"]))
+    except Exception as ex:
+        acting[sid] = f"line shortened ({type(ex).__name__})"
+        return meta
+
+
+def _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start):
+    """Puts a finished Seed take in place of the line's standard take when it fits (see _use_acting). Never raises."""
+    acting = dub.setdefault("acting", {})
     try:
         import resource_meter
         resource_meter.add_api_usd(float(res.get("usd") or 0))
@@ -6223,6 +6351,7 @@ def _use_acting(job, dub, sid, fut, meta, slot, room, cap, loud_ref, d, start):
         m2 = _fit_line(Path(res["path"]), out, slot, room, loud_ref, start)
         if m2["dur"] > room + 0.02 or m2["tempo"] > cap + 0.02:
             acting[sid] = f"too long ({m2['raw']:.1f}s for {room:.1f}s)"
+            dub.setdefault("acting_long", {})[sid] = {"raw": float(m2.get("raw") or 0)}      # 1.120.0: for a shorter wording
             out.unlink(missing_ok=True)
             return meta
         os.replace(out, d / "fit" / f"{sid}.wav")
@@ -6248,7 +6377,8 @@ def _acting_refund(job, uid, dub):
     if not reserve or dub.get("acting_settled"):
         return
     per = max(0, int(plan.get("acting_per_line") or 1))
-    later = set((dub.get("nocut") or {}).get("rephrased") or []) | set(dub.get("rephrased") or {})
+    later = set((dub.get("nocut") or {}).get("rephrased") or []) | {s for s, v in (dub.get("rephrased") or {}).items()
+                                                                     if not (isinstance(v, dict) and v.get("seed"))}
     acted = [s for s, v in (dub.get("acting") or {}).items() if v == "seed" and s not in later and s in dub.get("lines", {})]
     used = min(reserve, len(acted) * per)
     back = reserve - used
@@ -6836,14 +6966,28 @@ def _run_dubbing(job):
                     _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Acting the line like the original (line {i + 1} of {n})...")
                     meta = _use_acting(job, dub, sid, acting_futs.pop(sid), meta, slot, room, cap_, loud_ref, d, float(r["start"]))
                     meta["pace"] = pace_
+                    long_ = (dub.get("acting_long") or {}).get(sid)
+                    # 1.120.0: the acted take was too long while the standard one fitted: shorten the wording (measured on the
+                    # acted take), then act the shorter wording. If that fails too, the shortened standard take is used.
+                    if (long_ and REPHRASE_ENABLED and long_.get("raw") and _ar_letters(r["arabic_text"]) >= REPHRASE_MIN_LETTERS):
+                        _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Shortening a line to fit (line {i + 1} of {n})...")
+                        meta_s, new_text = _rephrase_to_fit(job, r, tag, dict(meta, raw=long_["raw"]), slot, room, voice_for(r["speaker_id"]),
+                                                            loud_ref, d, cap=cap_, gap=gap_, rows_all=rows)
+                        if new_text is not None:
+                            meta = _acting_again(job, dub, r, new_text, meta_s, slot, room, cap_, loud_ref, d)
+                            meta["voice_text"] = _voice_text(f"{tag}{new_text}", r.get("waqf"), gap_)
+                        meta["pace"] = pace_
                 else:
                     acting_futs.pop(sid).cancel()
-                    dub.setdefault("acting", {})[sid] = "line shortened"
+                    meta = _acting_again(job, dub, r, new_text, meta, slot, room, cap_, loud_ref, d)       # 1.120.0
+                    meta["pace"] = pace_
             meta.update({"start": float(r["start"]), "seg": sid, "chars": len(text) if new_text is None else len(f"{tag}{new_text}")})
             if new_text is not None:
                 fits = meta["dur"] <= room + 0.02
                 dub.setdefault("rephrased", {})[sid] = {"t": round(float(r["start"]), 1), "before": r["arabic_text"].strip(),
                                                         "after": new_text, "fits": fits}
+                if (dub.get("acting") or {}).get(sid) == "seed":
+                    dub["rephrased"][sid]["seed"] = True      # 1.120.0: the shorter wording was acted too (it counts as acted)
                 _ev(job, "line_rephrased", "ok" if fits else "partial",
                     f"{sid} at {r['start']:.1f}s: {_ar_letters(r['arabic_text'])} -> {_ar_letters(new_text)} letters, "
                     f"length {meta['dur']:.2f}s for {room:.2f}s of room")

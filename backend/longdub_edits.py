@@ -121,15 +121,16 @@ def line_operation(parent, operation, segment_id, position=-1):
             text = row.get('arabic_text', '').strip()
             if not text:
                 raise ValueError('Enter Arabic text first.')
-            if any(ld._word_needs_tashkeel(w) for w in text.split()):
-                result = gemini_service.add_tashkeel_lines(parent['id'],
-                    [{'segment_id': segment_id, 'arabic_text': text}], ld.GEMINI_API_KEY)
-                if result is None:
-                    raise ValueError('Tashkeel did not finish. Your text was kept.')
-                marked = ld.merge_tashkeel(text, result.get(segment_id, ''))
-                if marked == text:
-                    raise ValueError('No diacritics could be added. Your text was kept.')
-                row['arabic_text'] = marked
+            if not ld.button_needs_tashkeel(text):      # 1.119.4: every word has its tashkeel -- the page says so
+                return ld.TASHKEEL_COMPLETE
+            result = gemini_service.add_tashkeel_lines(parent['id'],
+                [{'segment_id': segment_id, 'arabic_text': text}], ld.GEMINI_API_KEY, complete=True)
+            if result is None:
+                raise ValueError('Tashkeel did not finish. Your text was kept.')
+            marked = ld.merge_tashkeel(text, result.get(segment_id, ''), complete=True)
+            if marked == text:
+                raise ValueError('No diacritics could be added. Your text was kept.')
+            row['arabic_text'] = marked
         else:
             raise ValueError('Unknown line action.')
         _save_rows(parent, current)
@@ -373,8 +374,12 @@ def _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, star
     try:
         listen = listening_source(parent)
         adir = work / 'acting'; adir.mkdir(parents=True, exist_ok=True)
-        sample = seed_acting.voice_sample(lambda t: ld._tts_with_retry(voice, t, 'auto', 99.0, parent.get('delivery_mode'))[0],
-                                          adir / f"voice_{row['speaker_id']}.mp3")
+        # 1.120.0: the speaker's own voice from the film (the sample his voice copy was made from); Lisan's voice only without it
+        sample = seed_acting.own_voice_sample(ld.job_dir(parent['id']) / 'editrefs' / f"{row['speaker_id']}.wav",
+                                              adir / f"own_{row['speaker_id']}.mp3")
+        if not sample:
+            sample = seed_acting.voice_sample(lambda t: ld._tts_with_retry(voice, t, 'auto', 99.0, parent.get('delivery_mode'))[0],
+                                              adir / f"voice_{row['speaker_id']}.mp3")
         perf = seed_acting.original_clip(ld._wd(listen) / 'vocals_mono.wav', row['start'], row['end'], adir / f'orig_{sid}.mp3') if listen else None
         if not sample or not perf:
             done[sid] = 'no sample'

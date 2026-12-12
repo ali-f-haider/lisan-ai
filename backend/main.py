@@ -4581,6 +4581,11 @@ def clone(req: CloneRequest, request: Request):
     delivered = {speaker: voices[speaker] for speaker in speakers_requested
                  if isinstance(voices.get(speaker), str) and voices[speaker].strip()
                  and not voices[speaker].startswith("ERROR")}
+    try:      # 1.120.0: the voices copied from THIS video (not uploaded ones), for the film-like acting's own-voice sample
+        import seed_acting
+        seed_acting.remember_film_voices(OUTPUT_DIR, req.job_id, delivered)
+    except Exception:
+        pass
     for speaker, voice_id in delivered.items():
         _save_user_voice(uid, voice_id, speaker, "", req.job_id)
         if engine == "inworld":
@@ -7557,7 +7562,7 @@ def longdub_tashkeel(job_id: str, body: LongDubRetranslate, request: Request):
     ok, msg, arabic = longdub_service.tashkeel_line(job, body.segment_id)
     if not ok:
         return JSONResponse({"error": customer_message(msg)}, status_code=409)
-    return {"ok": True, "arabic_text": arabic}
+    return {"ok": True, "arabic_text": arabic, "complete": msg == longdub_service.TASHKEEL_COMPLETE}
 
 
 @app.delete("/api/longdub/{job_id}")
@@ -10844,7 +10849,10 @@ def longdub_correction_line(job_id: str, operation: str, body: LongDubCorrection
     try:
         new_id = longdub_edits.line_operation(job, operation, body.segment_id, body.position)
         result = customer_payload(longdub_edits.view(job))
-        result["new_id"] = new_id
+        complete = new_id == longdub_service.TASHKEEL_COMPLETE          # 1.119.4: nothing to add -- the page says so
+        result["new_id"] = None if complete else new_id
+        if complete:
+            result["tashkeel_complete"] = True
         return result
     except (ValueError, TypeError, KeyError) as ex:
         return JSONResponse({"error": customer_message(str(ex))}, status_code=409)

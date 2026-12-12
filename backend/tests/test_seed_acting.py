@@ -29,7 +29,7 @@ class _Tmp(unittest.TestCase):
 
 class SettingsTests(_Tmp):
     def test_off_by_default_and_saved(self):
-        self.assertEqual(seed_acting.settings(), {"on": False, "shout": True, "per_line": 1, "workers": 4})      # "shout": 1.119.0, the shouted lines only
+        self.assertEqual(seed_acting.settings(), {"on": False, "shout": True, "per_line": 2, "workers": 4})      # "shout": 1.119.0; 2 credits since 1.120.0, the shouted lines only
         self.assertFalse(seed_acting.enabled("fal", "gem"))
         seed_acting.set_settings(on=True, per_line=3)
         self.assertTrue(seed_acting.enabled("fal", "gem"))

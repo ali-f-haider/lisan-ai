@@ -28,7 +28,7 @@ from config import DATA_DIR
 
 MODEL = "bytedance/seed-audio-1.5/text-to-audio"
 USD_PER_MIN = 0.15                      # fal price of Seed Audio 1.5 text-to-audio, per minute of speech made (1 Dec 2026)
-DEFAULT_PER_LINE = 1                    # credits per line for the customer (1 credit = 1 cent; our cost is about half a cent)
+DEFAULT_PER_LINE = 2                    # credits per line for the customer (1 credit = 1 cent; our cost is about half a cent; 2 since 1.120.0, Ali)
 DEFAULT_WORKERS = 4                     # takes made at the same time (each takes about 15-30 s)
 CALL_TIMEOUT_SEC = 150
 MIN_SAMPLE_SEC = 2.0
@@ -207,6 +207,79 @@ def original_clip(source, start, end, out_path):
         return None
 
 
+OWN_MIN_SEC = 1.2          # 1.120.0: less of a speaker's own speech than this and the voice sample comes from Lisan's voice instead
+
+
+def own_voice_sample(src, out_path):
+    """1.120.0: the speaker's OWN voice from the film as Seed's voice sample (a wav of his clear speech, cut and cleaned by the
+    long dub). Ali's tests, 11-12 Dec 2026: every copied voice (Inworld from English and from Arabic, 10-28 s; five other engines)
+    lost Mohammad's voice, while Seed given his own recording kept it in every line. Padded to 2 s, cut to 29 s. Path or None."""
+    out_path = Path(out_path)
+    try:
+        if out_path.exists() and MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1:
+            return out_path
+        if not src or not Path(src).exists() or _dur(src) < OWN_MIN_SEC:
+            return None
+        _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-af", f"apad=whole_dur={MIN_SAMPLE_SEC + 0.3:.1f}",
+                 "-t", f"{MAX_SAMPLE_SEC:.1f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(out_path)])
+        return out_path if MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1 else None
+    except Exception as ex:
+        print(f"[seed_acting] own voice sample not made: {type(ex).__name__}: {str(ex)[:120]}")
+        return None
+
+
+def remember_film_voices(folder, job_id, delivered):
+    """Short dub: notes which voice ids were copied from this video's own speakers ({speaker: voice_id}). Never raises."""
+    try:
+        f = Path(folder) / f"{job_id}_film_voices.json"
+        try:
+            known = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            known = {}
+        known.update({str(v): str(s) for s, v in (delivered or {}).items() if v})
+        f.write_text(json.dumps(known), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def film_voice_speaker(folder, job_id, voice_id):
+    """The speaker whose voice in the video `voice_id` was copied from, or None (an uploaded or ready-made voice)."""
+    try:
+        return json.loads((Path(folder) / f"{job_id}_film_voices.json").read_text(encoding="utf-8")).get(str(voice_id))
+    except Exception:
+        return None
+
+
+def own_voice_from_lines(source, spans, out_path, max_sec=20.0):
+    """Short dub: the speaker's own voice cut from his longest lines in `source` (the separated voices), [(start, end)]. Path or None."""
+    out_path = Path(out_path)
+    try:
+        if out_path.exists() and MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1:
+            return out_path
+        spans = sorted(((float(a), float(b)) for a, b in spans if float(b) - float(a) > 0.3), key=lambda s: s[0] - s[1])
+        pick, acc = [], 0.0
+        for a, b in spans:
+            if acc >= max_sec:
+                break
+            pick.append((a, min(b, a + max_sec - acc)))
+            acc += pick[-1][1] - a
+        if acc < OWN_MIN_SEC:
+            return None
+        sel = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in pick)
+        raw = out_path.with_suffix(".cut.wav")
+        _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(source), "-af", f"aselect='{sel}',asetpts=N/SR/TB",
+                 "-ac", "1", "-ar", "44100", str(raw)])
+        res = own_voice_sample(raw, out_path)
+        try:
+            raw.unlink()
+        except Exception:
+            pass
+        return res
+    except Exception as ex:
+        print(f"[seed_acting] own voice from lines not made: {type(ex).__name__}: {str(ex)[:120]}")
+        return None
+
+
 def voice_sample(synth, out_path):
     """Lisan's own voice for one speaker: synth(text) -> audio bytes (the speaker's Inworld/ElevenLabs voice) reads SAMPLE_TEXT.
     Made once (an existing file is reused). Path or None."""
@@ -234,7 +307,8 @@ def voice_sample(synth, out_path):
 # ------------------------------------------------------------------ one take
 
 def prompt_for(text, feeling=""):
-    """Sample 1 = the voice (ours), sample 2 = the acting (the original line); the words in «» exactly."""
+    """Sample 1 = the voice (the speaker's own voice from the film since 1.120.0, Lisan's voice when there is too little of it),
+    sample 2 = the acting (the original line); the words in «» exactly."""
     feel = re.sub(r"[^A-Za-z ,'-]", "", str(feeling or ""))[:80].strip()
     return ("Speaker 1 uses the voice of @Audio1 (keep exactly this voice). Speaker 1 performs the line exactly the way the actor in "
             "@Audio2 performs it: the same emotion, energy, loudness, pace, pauses and emphasis"

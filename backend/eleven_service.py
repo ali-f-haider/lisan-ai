@@ -565,7 +565,13 @@ def _acting_take(req, seg, voice_id, engine, source):
     from config import FAL_API_KEY, GEMINI_API_KEY
     try:
         vpath, opath, tpath = _acting_files(req.job_id, voice_id, seg.segment_id)
-        sample = seed_acting.voice_sample(_acting_synth(engine, voice_id, req), vpath)
+        sample = None
+        speaker = seed_acting.film_voice_speaker(OUTPUT_DIR, req.job_id, voice_id)      # 1.120.0: a voice copied from this video
+        if speaker and source is not None:
+            sample = seed_acting.own_voice_from_lines(source, [(s.start, s.end) for s in req.segments if s.speaker == speaker],
+                                                      vpath.with_name(vpath.stem + "_own.mp3"))
+        if not sample:
+            sample = seed_acting.voice_sample(_acting_synth(engine, voice_id, req), vpath)
         perf = seed_acting.original_clip(source, seg.start, seg.end, opath) if source is not None else None
         if not sample or not perf:
             return {"ok": False, "status": "skipped", "detail": "no sample", "usd": 0.0}

@@ -28,8 +28,9 @@ class HintTests(unittest.TestCase):
         self.assertIn("you are not sure, ok is false", src)
         self.assertIn('"thinkingLevel": "medium"', src)
 
-    def test_admin_recommends_off(self):
-        self.assertIn("recommended: <strong>off</strong>", (ROOT / "admin.html").read_text(encoding="utf-8"))
+    def test_admin_recommends_on(self):
+        # 1.120.0: every line again, now with the speaker's own voice from the film (Ali, 12 Dec 2026)
+        self.assertIn("recommended: <strong>on</strong> since 1.120.0", (ROOT / "admin.html").read_text(encoding="utf-8"))
         for f in ("dub_long.html", "index.html", "app.js"):
             text = (ROOT / f).read_text(encoding="utf-8")
             self.assertNotIn("Seed", text.replace("seed_acting", ""), f)    # never named to customers
