@@ -575,7 +575,8 @@ def _acting_take(req, seg, voice_id, engine, source):
         perf = seed_acting.original_clip(source, seg.start, seg.end, opath) if source is not None else None
         if not sample or not perf:
             return {"ok": False, "status": "skipped", "detail": "no sample", "usd": 0.0}
-        return seed_acting.take(req.job_id, seg.arabic_text, sample, perf, tpath, FAL_API_KEY, GEMINI_API_KEY, str(seg.emotion or ""))
+        return seed_acting.take(req.job_id, seg.arabic_text, sample, perf, tpath, FAL_API_KEY, GEMINI_API_KEY, str(seg.emotion or ""),
+                                keep_last=True)       # 1.121.0: the speaker's voice even when every try had a wrong letter
     except Exception as ex:
         return {"ok": False, "status": "error", "detail": type(ex).__name__, "usd": 0.0}
 

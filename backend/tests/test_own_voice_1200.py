@@ -69,7 +69,7 @@ class ShortenedLineActedAgain(unittest.TestCase):
             dub = {"acting_inputs": {"x": [str(sample), str(perf)]}}
             seen = {}
 
-            def take(job_id, text, vs, pf, out, *a):
+            def take(job_id, text, vs, pf, out, *a, **kw):
                 seen["text"], seen["sample"] = text, vs
                 return {"ok": True, "path": str(tone(out, 1.0)), "usd": 0.001}
 

@@ -386,7 +386,8 @@ def _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, star
             return meta
         ld._mark(job, 'speak', job.get('percent') or 10, 'Acting the line like the original…')
         res = seed_acting.take(job['id'], row['arabic_text'], sample, perf, adir / f'take_{sid}.wav', ld.FAL_API_KEY, ld.GEMINI_API_KEY,
-                               str(row.get('emotion') or ''))
+                               str(row.get('emotion') or ''), keep_last=True,       # 1.121.0
+                               too_slow=ld._seed_too_slow(row['arabic_text'], float(row['end']) - float(row['start'])))
         try:
             import resource_meter
             resource_meter.add_api_usd(float(res.get('usd') or 0))

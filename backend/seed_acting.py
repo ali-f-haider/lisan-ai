@@ -33,7 +33,7 @@ DEFAULT_WORKERS = 4                     # takes made at the same time (each take
 CALL_TIMEOUT_SEC = 150
 MIN_SAMPLE_SEC = 2.0
 MAX_SAMPLE_SEC = 29.0
-TRIES = 2
+TRIES = 4                               # 1.121.0: 4 instead of 2 (Ali, 12 Dec 2026: a fallback to the copied voice is obvious)
 _FOLDER = Path(DATA_DIR) / "seed_acting"
 _FILE = _FOLDER / "settings.json"
 _lock = threading.Lock()
@@ -199,8 +199,12 @@ def original_clip(source, start, end, out_path):
             b = a + MAX_SAMPLE_SEC
         if b - a < 0.2:
             return None
+        # 1.121.0: a short line gets half of its padding before it and half after it. With all the silence after it, Seed heard
+        # a short phrase followed by a long pause and copied a slow, drawn-out delivery (Ali, 12 Dec 2026: "abnormally slowed").
+        lead = max(0.0, (MIN_SAMPLE_SEC + 0.3 - (b - a)) / 2.0)
         _ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", str(source),
-                 "-af", f"apad=whole_dur={MIN_SAMPLE_SEC + 0.3:.1f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(out_path)])
+                 "-af", f"adelay={int(lead * 1000)}:all=1,apad=whole_dur={MIN_SAMPLE_SEC + 0.3:.1f}", "-ac", "1", "-ar", "44100",
+                 "-b:a", "128k", str(out_path)])
         return Path(out_path) if MIN_SAMPLE_SEC <= _dur(out_path) <= MAX_SAMPLE_SEC + 1 else None
     except Exception as ex:
         print(f"[seed_acting] original clip not made: {type(ex).__name__}")
@@ -381,9 +385,13 @@ def _gemini_check(job_id, audio_path, text, gemini_key):
         return False, f"the word check failed ({type(ex).__name__})"
 
 
-def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, feeling="", call=None, check=None):
-    """A checked take of one line. Returns {"ok": bool, "status": "ok"|"refused"|"words"|"error"|"skipped", "detail", "seconds",
-    "usd", "path"}. call/check replace the provider calls (tests). The caller adds "usd" to the job's cost (resource_meter)."""
+def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, feeling="", call=None, check=None,
+         keep_last=False, too_slow=None):
+    """A checked take of one line. Returns {"ok": bool, "status": "ok"|"refused"|"words"|"slow"|"error"|"skipped", "detail",
+    "seconds", "usd", "path", "kept"}. call/check replace the provider calls (tests). The caller adds "usd" to the job's cost.
+    1.121.0: too_slow(path) -> True marks a take read too slowly; it is tried again like a word error. keep_last=True keeps the
+    last take when every try failed the word or pace check (ok, "kept": True, the problem in "detail"): Ali, 12 Dec 2026, chose
+    the speaker's own voice with a possible wrong letter over a switch to the copied voice; such lines are named to him."""
     call = call or _fal_take
     check = check or _gemini_check
     out = {"ok": False, "status": "skipped", "detail": "", "seconds": 0.0, "usd": 0.0, "path": None}
@@ -402,11 +410,23 @@ def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, fee
         secs = _dur(out_path)
         out["seconds"] += secs
         out["usd"] += secs / 60.0 * USD_PER_MIN
+        slow = False
+        if too_slow is not None:
+            try:
+                slow = bool(too_slow(out_path))
+            except Exception:
+                slow = False
+        if slow:
+            out.update(status="slow", detail="read too slowly")
+            continue
         good, problem = check(job_id, out_path, text, gemini_key)
         if good:
             out.update(ok=True, status="ok", detail=f"take {attempt + 1}", path=str(out_path))
             break
         out.update(status="words", detail=problem)
+    if not out["ok"] and keep_last and out["status"] in ("words", "slow") and Path(out_path).exists():
+        out.update(ok=True, kept=True, path=str(out_path))
+        return out
     if not out["ok"]:
         try:
             Path(out_path).unlink(missing_ok=True)

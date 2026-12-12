@@ -6016,6 +6016,13 @@ def _bg_levels_event(job, wd, bg):
         print(f"[longdub] level report skipped: {ex}")
 
 
+try:      # 1.121.0: the speed a line may have before its wording is shortened (Ali: "stay with the exact pace ... rephrase the
+    # line to be shorter"). 1.0 = the natural pace; TEMPO_MAX is now only the last resort when no shorter wording fits.
+    FIT_TEMPO = min(1.25, max(1.0, float(os.environ.get("LONGDUB_FIT_TEMPO") or 1.0)))
+except ValueError:
+    FIT_TEMPO = 1.0
+
+
 def _pick_tempo(actual, slot, room):
     """How fast to play a generated line of `actual` seconds.
     slot = the length the original line had; room = the time the line may
@@ -6030,8 +6037,9 @@ def _pick_tempo(actual, slot, room):
     own = max(min(slot, room), 0.3)
     room = max(room, own)
     if actual <= own:
-        req = actual / own
-        return (1.0 if req < TEMPO_MIN else req), False
+        # 1.121.0: never slowed down to fill the original's length. Ali, 12 Dec 2026: "slowing a part of continuous speech of a
+        # person is very obvious and bad"; every line keeps the pace it was spoken at.
+        return 1.0, False
     if actual <= room:
         return 1.0, False
     req = actual / room
@@ -6240,6 +6248,19 @@ def _acting_estimate(duration_sec):
     return seed_acting.line_price(int(math.ceil(max(0.0, float(duration_sec or 0)) / 60.0 * ACTING_EST_LINES_PER_MIN)))
 
 
+def _seed_too_slow(arabic, slot):
+    """1.121.0: the pace check of a film-like take (the same rule as for the standard voice, _slow_take): a take read slower than
+    SLOW_TAKE_RATE letters a second that is longer than the original line is tried again."""
+    def check(path):
+        trimmed = Path(str(path) + ".trim.wav")
+        try:
+            raw = _trim_silence(Path(path), trimmed) or ffmpeg_utils.get_media_duration(path)
+        finally:
+            trimmed.unlink(missing_ok=True)
+        return _slow_take(arabic, {"raw": raw}, max(float(slot), 0.3))
+    return check
+
+
 def _own_voice(job, spid, rows, work):
     """1.120.0: the speaker's own voice from the film for the film-like acting (seed_acting.own_voice_sample): the sample his
     voice copy was made from (editrefs), or, for a speaker who had too little speech for a copy, what there is of it. None when
@@ -6294,7 +6315,8 @@ def _start_acting(job, dub, rows, voice_for, loud_ref, d):
                 continue
             inputs[sid] = [str(samples[spid]), str(perf)]
             futs[sid] = tp.submit(seed_acting.take, job["id"], r["arabic_text"], samples[spid], perf, work / f"take_{sid}.wav",
-                                  FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""))
+                                  FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""), keep_last=True,
+                                  too_slow=_seed_too_slow(r["arabic_text"], float(r["end"]) - float(r["start"])))
         _ev(job, "acting_started", "info", f"{len(futs)} line(s) sent for the film-like acting" + (" (the shouted lines)" if only is not None else "")
             + f", {len(samples)} voice sample(s) ({own} from the speaker's own voice in the film)")
         return futs, tp
@@ -6328,16 +6350,19 @@ def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d):
             acting[sid] = "line shortened"
             return meta
         res = seed_acting.take(job["id"], text, Path(sample), Path(perf), d / "acting" / f"take_{sid}_short.wav",
-                               FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""))
-        return _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, float(r["start"]))
+                               FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""), keep_last=True,
+                               too_slow=_seed_too_slow(text, slot))
+        return _place_acting(dub, sid, res, meta, slot, room, max(cap, TEMPO_MAX), loud_ref, d, float(r["start"]))      # last resort
     except Exception as ex:
         acting[sid] = f"line shortened ({type(ex).__name__})"
         return meta
 
 
 def _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start):
-    """Puts a finished Seed take in place of the line's standard take when it fits (see _use_acting). Never raises."""
+    """Puts a finished Seed take in place of the line's standard take when it fits (see _use_acting). A take that is too long is
+    kept (dub["acting_long"]) for _acting_last_resort. Never raises."""
     acting = dub.setdefault("acting", {})
+    keep_file = False
     try:
         import resource_meter
         resource_meter.add_api_usd(float(res.get("usd") or 0))
@@ -6351,22 +6376,43 @@ def _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start):
         m2 = _fit_line(Path(res["path"]), out, slot, room, loud_ref, start)
         if m2["dur"] > room + 0.02 or m2["tempo"] > cap + 0.02:
             acting[sid] = f"too long ({m2['raw']:.1f}s for {room:.1f}s)"
-            dub.setdefault("acting_long", {})[sid] = {"raw": float(m2.get("raw") or 0)}      # 1.120.0: for a shorter wording
+            dub.setdefault("acting_long", {})[sid] = {"raw": float(m2.get("raw") or 0), "path": str(res.get("path") or ""),
+                                                      "kept": bool(res.get("kept")), "detail": str(res.get("detail") or "")}
+            keep_file = True
             out.unlink(missing_ok=True)
             return meta
         os.replace(out, d / "fit" / f"{sid}.wav")
         m2["voice_text"] = meta.get("voice_text")
         m2["engine"] = "seed"
         acting[sid] = "seed"
+        (dub.setdefault("acting_long", {})).pop(sid, None)
+        if res.get("kept"):          # 1.121.0: every try had a wrong letter or a slow pace; the last one is used and named
+            dub.setdefault("acting_kept", {})[sid] = {"t": round(float(start), 1), "why": str(res.get("status") or ""),
+                                                      "detail": str(res.get("detail") or "")[:160]}
+        else:
+            (dub.setdefault("acting_kept", {})).pop(sid, None)
         return m2
     except Exception as ex:
         acting[sid] = f"not used ({type(ex).__name__})"
         return meta
     finally:
-        try:
-            Path(res.get("path") or "").unlink(missing_ok=True)
-        except Exception:
-            pass
+        if not keep_file:
+            try:
+                Path(res.get("path") or "").unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+def _acting_last_resort(dub, sid, meta, slot, room, loud_ref, d, start):
+    """1.121.0: no shorter wording was found for a film-like take that is too long: it is used anyway, sped up to TEMPO_MAX (as
+    the standard voice would be), rather than switching this line to the copied voice. Never raises."""
+    long_ = (dub.get("acting_long") or {}).get(sid) or {}
+    p_ = long_.get("path")
+    if not p_ or not Path(p_).exists():
+        return meta
+    res = {"ok": True, "path": p_, "kept": long_.get("kept"), "status": "words" if long_.get("kept") else "ok",
+           "detail": long_.get("detail") or "", "usd": 0.0}
+    return _place_acting(dub, sid, res, meta, slot, room, TEMPO_MAX, loud_ref, d, start)
 
 
 def _acting_refund(job, uid, dub):
@@ -6954,7 +7000,7 @@ def _run_dubbing(job):
             meta["voice_text"] = _voice_text(text, r.get("waqf"), gap_)
             new_text = None
             pace_ = paces_.get(sid, "unknown")
-            cap_ = min(TEMPO_MAX, delivery.tempo_cap(pace_))
+            cap_ = min(TEMPO_MAX, delivery.tempo_cap(pace_), FIT_TEMPO)      # 1.121.0: natural pace; longer -> shorter wording
             meta["pace"] = pace_
             # too long for its room, or fast-forwarded more than this speaker's delivery allows: the wording is shortened first
             if REPHRASE_ENABLED and (meta["dur"] > room + 0.02 or meta["tempo"] > cap_ + 0.02) and _ar_letters(r["arabic_text"]) >= REPHRASE_MIN_LETTERS:
@@ -6976,6 +7022,11 @@ def _run_dubbing(job):
                         if new_text is not None:
                             meta = _acting_again(job, dub, r, new_text, meta_s, slot, room, cap_, loud_ref, d)
                             meta["voice_text"] = _voice_text(f"{tag}{new_text}", r.get("waqf"), gap_)
+                        else:       # 1.121.0: no shorter wording: the acted take, sped up, rather than the copied voice
+                            meta = _acting_last_resort(dub, sid, meta, slot, room, loud_ref, d, float(r["start"]))
+                        meta["pace"] = pace_
+                    elif long_:
+                        meta = _acting_last_resort(dub, sid, meta, slot, room, loud_ref, d, float(r["start"]))
                         meta["pace"] = pace_
                 else:
                     acting_futs.pop(sid).cancel()
@@ -7036,6 +7087,32 @@ def _run_dubbing(job):
                         + ("…" if len(_left) > 8 else "") + "). You can dub them again on the correction page.")
         except Exception as ex_st:
             print(f"[longdub] slow-take summary skipped: {ex_st}")
+        try:      # 1.121.0: which voice every line got (Ali, 12 Dec 2026: "is this fallback to Inworld?" could not be answered)
+            if dub.get("acting"):
+                _rows = []
+                for r_ in rows:
+                    s_ = r_["segment_id"]
+                    if s_ not in dub["lines"]:
+                        continue
+                    v_ = (dub.get("acting") or {}).get(s_)
+                    if v_ is None:
+                        continue
+                    k_ = (dub.get("acting_kept") or {}).get(s_)
+                    _rows.append(f"{pitch_check._clock(float(r_['start']))} {s_}: "
+                                 + ("own voice" + (f" (kept after every try: {k_['why']} {k_['detail']})" if k_ else "") if v_ == "seed"
+                                    else f"STANDARD voice ({v_})"))
+                _std = sum(1 for x_ in _rows if "STANDARD" in x_)
+                for i_ in range(0, len(_rows), 25):
+                    _ev(job, "line_voices", "ok" if not _std else "partial",
+                        (f"{len(_rows) - _std} own voice, {_std} standard voice | " if i_ == 0 else "") + " | ".join(_rows[i_:i_ + 25])[:1800])
+            _kept = sorted(float(k_.get("t") or 0) for s_, k_ in (dub.get("acting_kept") or {}).items()
+                           if (dub.get("acting") or {}).get(s_) == "seed")
+            if _kept:
+                job.setdefault("warnings", []).append(
+                    f"{len(_kept)} line(s) may have a wrong or missing letter or a slower pace (at " + ", ".join(pitch_check._clock(t_) for t_ in _kept[:8])
+                    + ("…" if len(_kept) > 8 else "") + "). Please listen to them; you can dub them again on the correction page.")
+        except Exception as ex_lv:
+            print(f"[longdub] line voice report skipped: {ex_lv}")
         _ev(job, "speech_generation", "ok" if not failed else "partial",
             f"{len(dub['lines'])} of {n} lines generated, {len(failed)} failed")
         try:     # how tight every line was (server log): letters, natural speech time, slot, room, speed-up

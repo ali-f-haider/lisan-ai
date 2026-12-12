@@ -70,8 +70,8 @@ class TakeTests(_Tmp):
         r = self._take(["audio", "audio"], [(False, "missing word"), (True, "")])
         self.assertTrue(r["ok"]); self.assertEqual(r["detail"], "take 2")
 
-    def test_words_wrong_twice_keeps_inworld(self):
-        r = self._take(["audio", "audio"], [(False, "a"), (False, "b")])
+    def test_words_wrong_every_try_keeps_inworld(self):       # without keep_last (1.121.0: 4 tries)
+        r = self._take(["audio"] * 4, [(False, "a"), (False, "b"), (False, "c"), (False, "d")])
         self.assertFalse(r["ok"]); self.assertEqual(r["status"], "words")
         self.assertFalse((self.dir / "take.wav").exists())
 
