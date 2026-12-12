@@ -6358,6 +6358,16 @@ def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d):
         return meta
 
 
+# 1.122.0: a film-like take follows the actor's timing, so Arabic that needs more time than the original line made Seed drop words
+# at the end (Ali's part 2a: «مِنْ تُرَابٍ», «رَبِّي», «عَلِيُّ» missing; each of those lines needed 1.3 to 2.1 times the original's
+# length). Ali, 12 Dec 2026: "adapt the shortening to be exact as seedaudio wants it ... not exceeding its length". A line whose
+# natural Arabic is more than ACT_LENGTH_SLACK times the original is shortened (same meaning, checked) before it is acted.
+try:
+    ACT_LENGTH_SLACK = min(1.5, max(1.0, float(os.environ.get("LONGDUB_ACT_LENGTH_SLACK") or 1.1)))
+except ValueError:
+    ACT_LENGTH_SLACK = 1.1
+
+
 def _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start):
     """Puts a finished Seed take in place of the line's standard take when it fits (see _use_acting). A take that is too long is
     kept (dub["acting_long"]) for _acting_last_resort. Never raises."""
@@ -6573,7 +6583,7 @@ def _shorten_context(rows, sid, before=2, after=1):
     return {"before": [pick(x) for x in rows[max(0, i - before):i]], "after": [pick(x) for x in rows[i + 1:i + 1 + after]]}
 
 
-def _rephrase_to_fit(job, r, tag, meta, slot, room, voice_id, loud_ref, d, cap=None, gap=None, min_letters=None, rows_all=None):
+def _rephrase_to_fit(job, r, tag, meta, slot, room, voice_id, loud_ref, d, cap=None, gap=None, min_letters=None, rows_all=None, target=None):
     """A line that is still too long after using the silence after it and the
     "good" stretch would have its end cut. Instead, ask for a SHORTER version of
     the same sentence (same meaning), speak that, and use it if it is shorter.
@@ -6602,8 +6612,9 @@ def _rephrase_to_fit(job, r, tag, meta, slot, room, voice_id, loud_ref, d, cap=N
         actual = float(best_meta.get("raw") or 0)
         if letters < (min_letters or REPHRASE_MIN_LETTERS) or actual <= 0:
             break
-        # speech time we are aiming for, so that at the "good" limit it fits the room with a little to spare
-        target_raw = room * cap * (0.92 if attempt == 1 else 0.82)
+        # speech time we are aiming for, so that at the "good" limit it fits the room with a little to spare;
+        # 1.122.0: target = the original line's own length (the film-like take follows the actor's timing)
+        target_raw = (target * (0.97 if attempt == 1 else 0.88)) if target else room * cap * (0.92 if attempt == 1 else 0.82)
         ratio = target_raw / actual
         if ratio >= 0.97:
             break
@@ -6668,10 +6679,11 @@ def _rephrase_to_fit(job, r, tag, meta, slot, room, voice_id, loud_ref, d, cap=N
             raw2.unlink()
         except Exception:
             pass
-        if m2["dur"] < best_meta["dur"] - 0.05 or m2["tempo"] < best_meta["tempo"] - 0.03:      # shorter, or as long but played less fast
+        if (m2["dur"] < best_meta["dur"] - 0.05 or m2["tempo"] < best_meta["tempo"] - 0.03       # shorter, or as long but played less fast
+                or (target and float(m2.get("raw") or 0) < float(best_meta.get("raw") or 0) - 0.05)):
             best_meta, best_text, best_out = m2, new, out2
             cur_text = new
-            if m2["dur"] <= room + 0.02 and m2["tempo"] <= cap + 0.02:
+            if m2["dur"] <= room + 0.02 and m2["tempo"] <= cap + 0.02 and (not target or float(m2.get("raw") or 0) <= target * ACT_LENGTH_SLACK):
                 break
         else:
             break
@@ -7003,9 +7015,11 @@ def _run_dubbing(job):
             cap_ = min(TEMPO_MAX, delivery.tempo_cap(pace_), FIT_TEMPO)      # 1.121.0: natural pace; longer -> shorter wording
             meta["pace"] = pace_
             # too long for its room, or fast-forwarded more than this speaker's delivery allows: the wording is shortened first
-            if REPHRASE_ENABLED and (meta["dur"] > room + 0.02 or meta["tempo"] > cap_ + 0.02) and _ar_letters(r["arabic_text"]) >= REPHRASE_MIN_LETTERS:
+            act_long_ = (sid in acting_futs and float(meta.get("raw") or 0) > slot * ACT_LENGTH_SLACK)      # 1.122.0
+            if REPHRASE_ENABLED and (meta["dur"] > room + 0.02 or meta["tempo"] > cap_ + 0.02 or act_long_) and _ar_letters(r["arabic_text"]) >= REPHRASE_MIN_LETTERS:
                 _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Shortening a line to fit (line {i + 1} of {n})...")
-                meta, new_text = _rephrase_to_fit(job, r, tag, meta, slot, room, voice_for(r["speaker_id"]), loud_ref, d, cap=cap_, gap=gap_, rows_all=rows)
+                meta, new_text = _rephrase_to_fit(job, r, tag, meta, slot, room, voice_for(r["speaker_id"]), loud_ref, d, cap=cap_, gap=gap_, rows_all=rows,
+                                                  target=slot if act_long_ else None)
                 meta["pace"] = pace_
             if sid in acting_futs:
                 if new_text is None:

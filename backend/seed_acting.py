@@ -369,20 +369,38 @@ def _gemini_check(job_id, audio_path, text, gemini_key):
                   "word is spoken, or any letter is wrong, missing or added inside a word (for example ق said as ك or أ, ع dropped, ض said "
                   "as د, ث said as س or ت, ذ said as ز or د, ظ said as ز, ح said as ه, a shadda not doubled), or a vowel is wrong in a way "
                   "an Arabic listener would notice. Only the stop form of the very last word, the accent and the speed may differ. When "
-                  "you are not sure, ok is false. Return JSON only: {\"ok\": true, \"problem\": \"\"}")
+                  "you are not sure, ok is false. kind says what the worst problem is: \"missing_word\", \"extra_word\", \"letter\" or "
+                  "\"vowel\" (\"\" when ok). Return JSON only: {\"ok\": true, \"kind\": \"\", \"problem\": \"\"}")
         payload = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mpeg", "data": aud}}, {"text": prompt}]}],
                    "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 1024,
                                         "thinkingConfig": {"thinkingLevel": "medium"}}}
         data, _err = gemini_service.call_gemini(gemini_key, payload, timeout=60)
         record_gemini(job_id, data)
         if data is None:
-            return False, "the word check could not run"
+            return False, CHECK_ERROR + " could not run"
         ans = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", gemini_service._answer_text(data).strip()))
         if ans.get("ok") is True:
             return True, ""
-        return False, str(ans.get("problem") or "words")[:120]
+        kind = str(ans.get("kind") or "").strip().lower()
+        return False, (f"[{kind}] " if kind in _SEVERITY else "") + str(ans.get("problem") or "words")[:120]
     except Exception as ex:
-        return False, f"the word check failed ({type(ex).__name__})"
+        return False, f"{CHECK_ERROR} failed ({type(ex).__name__})"
+
+
+# 1.122.0: when every try fails, the take with the mildest problem is kept (Ali, 12 Dec 2026: a wrong vowel is better than a
+# missing word). A check that could not run is retried once; if it still cannot run, the take counts as unchecked (mildest).
+CHECK_ERROR = "the word check"
+_SEVERITY = {"vowel": 1, "letter": 2, "extra_word": 3, "missing_word": 4}
+
+
+def severity(problem):
+    """How bad a failed take is (lower is better): 0 unchecked, 1 a vowel, 2 a letter (also an unlabelled problem), 3 an extra
+    word, 4 a missing word."""
+    p = str(problem or "")
+    if p.startswith(CHECK_ERROR):
+        return 0
+    m = re.match(r"^\[([a-z_]+)\]", p)
+    return _SEVERITY.get(m.group(1), 2) if m else 2
 
 
 def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, feeling="", call=None, check=None,
@@ -399,6 +417,7 @@ def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, fee
         out["detail"] = "no text, sample or key"
         return out
     prompt = prompt_for(text, feeling)
+    best = None          # (severity, file, problem) of the mildest failed take (keep_last)
     for attempt in range(TRIES):
         audio, err = call(fal_key, voice_path, perf_path, prompt)
         if audio is None:
@@ -420,11 +439,24 @@ def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, fee
             out.update(status="slow", detail="read too slowly")
             continue
         good, problem = check(job_id, out_path, text, gemini_key)
+        if not good and str(problem).startswith(CHECK_ERROR):          # the check itself failed: once more
+            good, problem = check(job_id, out_path, text, gemini_key)
         if good:
             out.update(ok=True, status="ok", detail=f"take {attempt + 1}", path=str(out_path))
             break
         out.update(status="words", detail=problem)
-    if not out["ok"] and keep_last and out["status"] in ("words", "slow") and Path(out_path).exists():
+        sev = severity(problem)
+        if keep_last and (best is None or sev < best[0]):
+            bp = Path(str(out_path) + ".best.wav")
+            bp.write_bytes(Path(out_path).read_bytes())
+            best = (sev, bp, problem)
+    if not out["ok"] and keep_last and best is not None:
+        os.replace(best[1], out_path)
+        out.update(ok=True, kept=True, status="unchecked" if best[0] == 0 else "words", detail=best[2], path=str(out_path))
+        return out
+    if best is not None:
+        Path(best[1]).unlink(missing_ok=True)
+    if not out["ok"] and keep_last and out["status"] == "slow" and Path(out_path).exists():
         out.update(ok=True, kept=True, path=str(out_path))
         return out
     if not out["ok"]:
