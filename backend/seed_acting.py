@@ -369,8 +369,10 @@ def _gemini_check(job_id, audio_path, text, gemini_key):
                   "word is spoken, or any letter is wrong, missing or added inside a word (for example ق said as ك or أ, ع dropped, ض said "
                   "as د, ث said as س or ت, ذ said as ز or د, ظ said as ز, ح said as ه, a shadda not doubled), or a vowel is wrong in a way "
                   "an Arabic listener would notice. Only the stop form of the very last word, the accent and the speed may differ. When "
-                  "you are not sure, ok is false. kind says what the worst problem is: \"missing_word\", \"extra_word\", \"letter\" or "
-                  "\"vowel\" (\"\" when ok). Return JSON only: {\"ok\": true, \"kind\": \"\", \"problem\": \"\"}")
+                  "you are not sure, ok is false. kind says what the worst problem is: \"meaning\" when a wrong vowel or letter changes the "
+                  "meaning (who speaks or is spoken to, for example كُنْتُ said as كُنْتَ or أَلَسْتُ as أَلَسْتَ; he or she; who does "
+                  "what to whom), else \"missing_word\", \"extra_word\", \"letter\" or \"vowel\" (\"\" when ok). "
+                  "Return JSON only: {\"ok\": true, \"kind\": \"\", \"problem\": \"\"}")
         payload = {"contents": [{"parts": [{"inline_data": {"mime_type": "audio/mpeg", "data": aud}}, {"text": prompt}]}],
                    "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 1024,
                                         "thinkingConfig": {"thinkingLevel": "medium"}}}
@@ -390,7 +392,10 @@ def _gemini_check(job_id, audio_path, text, gemini_key):
 # 1.122.0: when every try fails, the take with the mildest problem is kept (Ali, 12 Dec 2026: a wrong vowel is better than a
 # missing word). A check that could not run is retried once; if it still cannot run, the take counts as unchecked (mildest).
 CHECK_ERROR = "the word check"
-_SEVERITY = {"vowel": 1, "letter": 2, "extra_word": 3, "missing_word": 4}
+_SEVERITY = {"vowel": 1, "letter": 2, "extra_word": 3, "missing_word": 4, "meaning": 5}
+# 1.125.0: a take whose only tries all change the meaning is never kept (Ali, 12 Dec 2026: «ألستُ» said «ألستَ» "changed the
+# meaning"); the line then keeps the standard voice, which reads the vowel marks as written.
+KEEP_BELOW = 5
 
 
 def severity(problem):
@@ -404,7 +409,7 @@ def severity(problem):
 
 
 def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, feeling="", call=None, check=None,
-         keep_last=False, too_slow=None):
+         keep_last=False, too_slow=None, on_try=None):
     """A checked take of one line. Returns {"ok": bool, "status": "ok"|"refused"|"words"|"slow"|"error"|"skipped", "detail",
     "seconds", "usd", "path", "kept"}. call/check replace the provider calls (tests). The caller adds "usd" to the job's cost.
     1.121.0: too_slow(path) -> True marks a take read too slowly; it is tried again like a word error. keep_last=True keeps the
@@ -419,6 +424,11 @@ def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, fee
     prompt = prompt_for(text, feeling)
     best = None          # (severity, file, problem) of the mildest failed take (keep_last)
     for attempt in range(TRIES):
+        if on_try is not None:          # 1.124.0: the progress shows which try is running
+            try:
+                on_try(attempt + 1, TRIES)
+            except Exception:
+                pass
         audio, err = call(fal_key, voice_path, perf_path, prompt)
         if audio is None:
             out.update(status="refused" if err == "refused" else "error", detail=str(err or "")[:160])
@@ -450,6 +460,10 @@ def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, fee
             bp = Path(str(out_path) + ".best.wav")
             bp.write_bytes(Path(out_path).read_bytes())
             best = (sev, bp, problem)
+    if not out["ok"] and keep_last and best is not None and best[0] >= KEEP_BELOW:
+        Path(best[1]).unlink(missing_ok=True)
+        out.update(detail=f"meaning changed in every try: {best[2]}"[:160])
+        best = None
     if not out["ok"] and keep_last and best is not None:
         os.replace(best[1], out_path)
         out.update(ok=True, kept=True, status="unchecked" if best[0] == 0 else "words", detail=best[2], path=str(out_path))

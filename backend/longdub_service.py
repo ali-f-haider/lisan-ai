@@ -442,6 +442,12 @@ def public_view(job):
         v["received_count"] = len(ra.get("received", []))
         v["total_chunks"] = ra.get("total_chunks", 0)
         v["reattaching"] = True
+    if job.get("status") in ("confirmed", "dubbing"):      # 1.124.0: the page shows the time so far and an estimate of the time left
+        plan_ = job.get("dub_plan") or {}
+        t0_ = (job.get("dub") or {}).get("started") or plan_.get("confirmed_at")
+        if t0_:
+            v["dub_time"] = {"elapsed": int(max(0, time.time() - float(t0_))), "min": int(plan_.get("time_min") or 0),
+                             "max": int(plan_.get("time_max") or 0)}
     if job.get("status") == "done":
         v["file_available"] = result_file(job) is not None
         v["tracks"] = [k for k in TRACK_KINDS if track_file(job, k) is not None]
@@ -5467,7 +5473,8 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
                            "acting": int(price.get("acting") or 0), "acting_per_line": seed_acting.settings()["per_line"],
                            "acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, read_segments(job))),      # None = every line
                            "shout_ids": sorted(set(_shout_heard(job, read_segments(job))) | {r_["segment_id"] for r_ in read_segments(job) if seed_acting.is_shout(r_)}),
-                           "speakers": [s["id"] for s in price["speakers_used"]], "confirmed_at": _now()}
+                           "speakers": [s["id"] for s in price["speakers_used"]], "confirmed_at": _now(),
+                           "time_min": int(price.get("time_min") or 0), "time_max": int(price.get("time_max") or 0)}
         if lip_plan is not None:
             job["dub_plan"]["lipsync"] = lip_plan
         job["room_pref"] = room if room in ROOM_CHOICES else "auto"
@@ -6321,10 +6328,8 @@ def _start_acting(job, dub, rows, voice_for, loud_ref, d):
                 acting[sid] = "no sample"
                 continue
             inputs[sid] = [str(samples[spid]), str(perf)]
-            futs[sid] = tp.submit(seed_acting.take, job["id"], r["arabic_text"], samples[spid], perf, work / f"take_{sid}.wav",
-                                  FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""), keep_last=True,
-                                  too_slow=_seed_too_slow(r["arabic_text"], float(r["end"]) - float(r["start"])))
-        _ev(job, "acting_started", "info", f"{len(futs)} line(s) sent for the film-like acting" + (" (the shouted lines)" if only is not None else "")
+            futs[sid] = None        # 1.125.0: the take is started once the line's final wording is known (_submit_acting)
+        _ev(job, "acting_started", "info", f"{len(futs)} line(s) for the film-like acting" + (" (the shouted lines)" if only is not None else "")
             + f", {len(samples)} voice sample(s) ({own} from the speaker's own voice in the film)")
         return futs, tp
     except Exception as ex:
@@ -6344,7 +6349,7 @@ def _use_acting(job, dub, sid, fut, meta, slot, room, cap, loud_ref, d, start):
     return _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start)
 
 
-def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d, stretch=None):
+def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d, stretch=None, progress=None):
     """1.120.0: one more film-like take, of a SHORTER wording of the line (the line was shortened to fit its time). Before, a
     shortened line always kept the standard voice; with every line acted, that put Lisan's copied voice back in the middle of
     the speaker's own one. Uses the samples _start_acting made. Returns the metadata of the take that is used. Never raises."""
@@ -6370,7 +6375,7 @@ def _acting_again(job, dub, r, text, meta, slot, room, cap, loud_ref, d, stretch
             again.append(sid)        # 1.123.0: a second acted take is charged once more (the price reserves room for it)
         res = seed_acting.take(job["id"], text, Path(sample), Path(perf), d / "acting" / f"take_{sid}_short.wav",
                                FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""), keep_last=True,
-                               too_slow=_seed_too_slow(text, slot))
+                               too_slow=_seed_too_slow(text, slot), on_try=progress)
         return _place_acting(dub, sid, res, meta, slot, room, max(cap, TEMPO_MAX), loud_ref, d, float(r["start"]))      # last resort
     except Exception as ex:
         acting[sid] = f"line shortened ({type(ex).__name__})"
@@ -6386,6 +6391,105 @@ try:
     ACT_LENGTH_SLACK = min(1.5, max(1.0, float(os.environ.get("LONGDUB_ACT_LENGTH_SLACK") or 1.1)))
 except ValueError:
     ACT_LENGTH_SLACK = 1.1
+
+
+def _submit_acting(job, dub, r, text, pool, d, stretch=None, tag="take"):
+    """1.125.0: starts the film-like take of one line in the background (4 at a time), with its FINAL wording. Before, the takes
+    were started with the first wording and a line that was shortened later was acted again while every other line waited
+    (Ali's part 2a, 12 Dec 2026: 68 minutes instead of 34). stretch > 1: the actor's line is played that much slower for Seed
+    (1.123.0), the take is sped back up when it is placed. Returns the future, or None."""
+    import seed_acting
+    sid = r["segment_id"]
+    try:
+        sample, perf = (dub.get("acting_inputs") or {}).get(sid) or (None, None)
+        if not (sample and perf and Path(sample).exists() and Path(perf).exists()):
+            dub.setdefault("acting", {})[sid] = "no sample"
+            return None
+        slot = float(r["end"]) - float(r["start"])
+        if stretch and stretch > 1.02:
+            slow_ = Path(perf).with_name(Path(perf).stem + f"_slow_{tag}.mp3")
+            ffmpeg_utils.run_ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(perf), "-af",
+                                     f"atempo={1.0 / min(stretch, ACT_STRETCH_MAX):.4f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(slow_)])
+            if slow_.exists():
+                perf = str(slow_)
+                dub.setdefault("acting_stretched", {})[sid] = round(min(stretch, ACT_STRETCH_MAX), 2)
+                slot = slot * min(stretch, ACT_STRETCH_MAX)
+        return pool.submit(seed_acting.take, job["id"], text, Path(sample), Path(perf), d / "acting" / f"{tag}_{sid}.wav",
+                           FAL_API_KEY, GEMINI_API_KEY, str(r.get("emotion") or ""), keep_last=True,
+                           too_slow=_seed_too_slow(text, slot))
+    except Exception as ex:
+        dub.setdefault("acting", {})[sid] = f"not started ({type(ex).__name__})"
+        return None
+
+
+def _finish_acting(job, dub, rows, pend, pool, loud_ref, d):
+    """1.125.0: places the finished film-like takes, line by line in order, after every line has its standard take. A take that
+    is still too long is acted once more to a slowed-down original (this second take counts twice in the price), all at the
+    same time; if that is too long as well, the take is sped up as the last resort (_acting_last_resort). Never raises."""
+    by_id = {r["segment_id"]: r for r in rows}
+    order = [r["segment_id"] for r in rows if r["segment_id"] in pend]
+    m_all = len(order)
+
+    def place(sid, fut, k, again=False):
+        p_ = pend[sid]
+        r = by_id[sid]
+        _mark(job, "speak", 65 + int(8 * k / max(1, m_all)), f"Acting the lines like the original ({k + 1} of {m_all})...")
+        meta = dub["lines"].get(sid)
+        if meta is None or fut is None:
+            return False
+        try:
+            res = fut.result(timeout=ACTING_WAIT_SEC)
+        except Exception as ex:
+            dub.setdefault("acting", {})[sid] = f"no take ({type(ex).__name__})"
+            return False
+        cap = TEMPO_MAX if (again or sid in (dub.get("acting_stretched") or {})) else p_["cap"]
+        m2 = _place_acting(dub, sid, res, meta, p_["slot"], p_["room"], cap, loud_ref, d, float(r["start"]))
+        if (dub.get("acting") or {}).get(sid) == "seed":
+            for k_ in ("start", "seg", "chars", "pace", "voice_text"):
+                if k_ in meta:
+                    m2[k_] = meta[k_]
+            dub["lines"][sid] = m2
+            if sid in (dub.get("rephrased") or {}):
+                dub["rephrased"][sid]["seed"] = True
+            return False
+        return str((dub.get("acting") or {}).get(sid) or "").startswith("too long")
+
+    try:
+        long_ = []
+        for k, sid in enumerate(order):
+            if place(sid, pend[sid].get("fut"), k):
+                long_.append(sid)
+        _save(job)
+        if long_:          # a second take for each, all at the same time, to a slowed original
+            again = {}
+            for sid in long_:
+                raw_ = float(((dub.get("acting_long") or {}).get(sid) or {}).get("raw") or 0)
+                st_ = raw_ / max(pend[sid]["slot"], 0.3)
+                again[sid] = _submit_acting(job, dub, by_id[sid], pend[sid]["text"], pool, d, stretch=st_, tag="again")
+                if again[sid] is not None:
+                    dub.setdefault("acting_again", []).append(sid)
+            for k, sid in enumerate(long_):
+                if place(sid, again.get(sid), k, again=True):
+                    meta = _acting_last_resort(dub, sid, dub["lines"][sid], pend[sid]["slot"], pend[sid]["room"], loud_ref, d,
+                                               float(by_id[sid]["start"]))
+                    if (dub.get("acting") or {}).get(sid) == "seed":
+                        for k_ in ("start", "seg", "chars", "pace", "voice_text"):
+                            if k_ in dub["lines"][sid]:
+                                meta[k_] = dub["lines"][sid][k_]
+                        dub["lines"][sid] = meta
+        _save(job)
+    except Exception as ex:
+        import traceback
+        print(f"[longdub] film-like takes not placed: {ex}\n{traceback.format_exc()}")
+
+
+def _again_progress(job, i, n):
+    """1.124.0: a second acted take can need several tries of about half a minute; the progress names the try, so the bar's text
+    moves while the line is worked on (Ali, 12 Dec 2026: "update the progress bar often")."""
+    def show(k, of):
+        _mark(job, "speak", 10 + int(55 * i / max(1, n)), f"Acting the line again ({i + 1} of {n} · try {k}/{of})...")
+        _save(job)
+    return show
 
 
 def _place_acting(dub, sid, res, meta, slot, room, cap, loud_ref, d, start):
@@ -6990,6 +7094,7 @@ def _run_dubbing(job):
         n = len(rows)
         paces_ = _row_paces(rows, **({"source_language": languages.get(job.get("source_language")).code} if languages.get(job.get("source_language")).code != "en" else {}))          # how fast each speaker really speaks (measured): a slow one is not fast-forwarded
         acting_futs, acting_pool = _start_acting(job, dub, rows, voice_for, loud_ref, d)      # film-like acting (1.111.0), in the background
+        act_pend_ = {}          # 1.125.0: segment -> the take running in the background and what is needed to place it
         shout_ids_ = set((job.get("dub_plan") or {}).get("shout_ids") or [])
         if shout_ids_:
             _ev(job, "shout_lines", "info", f"{len(shout_ids_)} line(s) are shouted in the original (pitch, style or acting note): "
@@ -6998,7 +7103,7 @@ def _run_dubbing(job):
             sid = r["segment_id"]
             if sid in dub["lines"] or sid in dub["failed"]:
                 continue
-            _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Generating the Arabic voice (line {i + 1} of {n})...")
+            _mark(job, "speak", 10 + int(55 * i / max(1, n)), f"Generating the Arabic voice (line {i + 1} of {n})...")
             tag = inworld_service.row_tag(r)
             if sid in shout_ids_:          # 1.119.1: the standard voice is told to shout too (it is what stays when the film-like take is refused)
                 tag = inworld_service.with_shout(tag)
@@ -7038,45 +7143,18 @@ def _run_dubbing(job):
             # too long for its room, or fast-forwarded more than this speaker's delivery allows: the wording is shortened first
             act_long_ = (sid in acting_futs and float(meta.get("raw") or 0) > slot * ACT_LENGTH_SLACK)      # 1.122.0
             if REPHRASE_ENABLED and (meta["dur"] > room + 0.02 or meta["tempo"] > cap_ + 0.02 or act_long_) and _ar_letters(r["arabic_text"]) >= REPHRASE_MIN_LETTERS:
-                _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Shortening a line to fit (line {i + 1} of {n})...")
+                _mark(job, "speak", 10 + int(55 * i / max(1, n)), f"Shortening a line to fit (line {i + 1} of {n})...")
                 meta, new_text = _rephrase_to_fit(job, r, tag, meta, slot, room, voice_for(r["speaker_id"]), loud_ref, d, cap=cap_, gap=gap_, rows_all=rows,
                                                   target=slot if act_long_ else None)
                 meta["pace"] = pace_
             still_long_ = act_long_ and float(meta.get("raw") or 0) > slot * ACT_LENGTH_SLACK
-            if sid in acting_futs and still_long_:
-                # 1.123.0: even the shortest wording needs more time than the actor's line: act it to a slowed-down original
-                acting_futs.pop(sid).cancel()
-                _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Acting the line like the original (line {i + 1} of {n})...")
-                meta = _acting_again(job, dub, r, new_text or r["arabic_text"], meta, slot, room, cap_, loud_ref, d,
-                                     stretch=float(meta.get("raw") or 0) / max(slot, 0.3))
-                if new_text is not None:
-                    meta["voice_text"] = _voice_text(f"{tag}{new_text}", r.get("waqf"), gap_)
-                meta["pace"] = pace_
-            elif sid in acting_futs:
-                if new_text is None:
-                    _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Acting the line like the original (line {i + 1} of {n})...")
-                    meta = _use_acting(job, dub, sid, acting_futs.pop(sid), meta, slot, room, cap_, loud_ref, d, float(r["start"]))
-                    meta["pace"] = pace_
-                    long_ = (dub.get("acting_long") or {}).get(sid)
-                    # 1.120.0: the acted take was too long while the standard one fitted: shorten the wording (measured on the
-                    # acted take), then act the shorter wording. If that fails too, the shortened standard take is used.
-                    if (long_ and REPHRASE_ENABLED and long_.get("raw") and _ar_letters(r["arabic_text"]) >= REPHRASE_MIN_LETTERS):
-                        _mark(job, "speak", 10 + int(62 * i / max(1, n)), f"Shortening a line to fit (line {i + 1} of {n})...")
-                        meta_s, new_text = _rephrase_to_fit(job, r, tag, dict(meta, raw=long_["raw"]), slot, room, voice_for(r["speaker_id"]),
-                                                            loud_ref, d, cap=cap_, gap=gap_, rows_all=rows)
-                        if new_text is not None:
-                            meta = _acting_again(job, dub, r, new_text, meta_s, slot, room, cap_, loud_ref, d)
-                            meta["voice_text"] = _voice_text(f"{tag}{new_text}", r.get("waqf"), gap_)
-                        else:       # 1.121.0: no shorter wording: the acted take, sped up, rather than the copied voice
-                            meta = _acting_last_resort(dub, sid, meta, slot, room, loud_ref, d, float(r["start"]))
-                        meta["pace"] = pace_
-                    elif long_:
-                        meta = _acting_last_resort(dub, sid, meta, slot, room, loud_ref, d, float(r["start"]))
-                        meta["pace"] = pace_
-                else:
-                    acting_futs.pop(sid).cancel()
-                    meta = _acting_again(job, dub, r, new_text, meta, slot, room, cap_, loud_ref, d)       # 1.120.0
-                    meta["pace"] = pace_
+            if sid in acting_futs and acting_pool is not None:
+                # 1.125.0: the take starts now, with the final wording, and runs while the next lines are spoken; a wording
+                # that still needs more time than the actor's line is acted to a slowed-down original (1.123.0)
+                acting_futs.pop(sid, None)
+                act_pend_[sid] = {"slot": slot, "room": room, "cap": cap_, "text": new_text or r["arabic_text"],
+                                  "fut": _submit_acting(job, dub, r, new_text or r["arabic_text"], acting_pool, d,
+                                                        stretch=(float(meta.get("raw") or 0) / max(slot, 0.3)) if still_long_ else None)}
             meta.update({"start": float(r["start"]), "seg": sid, "chars": len(text) if new_text is None else len(f"{tag}{new_text}")})
             if new_text is not None:
                 fits = meta["dur"] <= room + 0.02
@@ -7096,8 +7174,8 @@ def _run_dubbing(job):
                 _save(job)
             time.sleep(0.15)
         if acting_pool is not None:
-            for f_ in acting_futs.values():
-                f_.cancel()
+            if act_pend_:
+                _finish_acting(job, dub, rows, act_pend_, acting_pool, loud_ref, d)
             acting_pool.shutdown(wait=False, cancel_futures=True)
         _save(job)
         failed = list(dub["failed"])
@@ -7144,7 +7222,9 @@ def _run_dubbing(job):
                         continue
                     k_ = (dub.get("acting_kept") or {}).get(s_)
                     _rows.append(f"{pitch_check._clock(float(r_['start']))} {s_}: "
-                                 + ("own voice" + (f" (kept after every try: {k_['why']} {k_['detail']})" if k_ else "") if v_ == "seed"
+                                 + ("own voice" + (f" (acted to the original {(dub.get('acting_stretched') or {})[s_]}x slower, then sped up)"
+                                                    if s_ in (dub.get("acting_stretched") or {}) else "")
+                                    + (f" (kept after every try: {k_['why']} {k_['detail']})" if k_ else "") if v_ == "seed"
                                     else f"STANDARD voice ({v_})"))
                 _std = sum(1 for x_ in _rows if "STANDARD" in x_)
                 for i_ in range(0, len(_rows), 25):

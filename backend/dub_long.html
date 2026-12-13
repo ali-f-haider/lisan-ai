@@ -360,6 +360,7 @@ var T = {
     analyzingNote: "This takes several times the length of your video. You can close this page and come back later — your text will be waiting here for you to review.",
     dubbingHeading: "4. Dubbing in progress",
     dubbingNote: "We are dubbing your video. You can close this page — we will email you when the finished file is ready.",
+    dubTime: function (el, left, a, b) { return "⏱ Running for " + el + " min" + (left === null ? "" : " · " + (left < 1 ? "less than a minute left" : "about " + left + " min left")) + (b ? " (estimate at the start: " + a + "–" + b + " min)" : ""); },
     queued: "Waiting for your turn…",
     stage: { extract: "Extracting the audio…", plan: "Finding natural pauses…", separate: "Separating voices from background sound…",
       speakers: "Detecting who is speaking…", transcribe: "Transcribing…", build: "Building the transcript…",
@@ -667,6 +668,7 @@ var T = {
     analyzingNote: "يستغرق هذا عدة أضعاف مدة الفيديو. يمكنك إغلاق الصفحة والعودة لاحقاً — سيكون النص بانتظارك هنا للمراجعة.",
     dubbingHeading: "٤. الدبلجة قيد التنفيذ",
     dubbingNote: "نقوم بدبلجة الفيديو. يمكنك إغلاق الصفحة — سنراسلك عندما يجهز الملف النهائي.",
+    dubTime: function (el, left, a, b) { var m = function (n) { return n <= 0 ? "أقل من دقيقة" : n === 1 ? "دقيقة واحدة" : n === 2 ? "دقيقتان" : n <= 10 ? n + " دقائق" : n + " دقيقة"; }; return "⏱ الوقت المنقضي: " + m(el) + (left === null ? "" : " · المتبقي: " + (left < 1 ? "أقل من دقيقة" : "نحو " + m(left))) + (b ? " (التقدير عند البدء: " + a + "–" + b + " دقيقة)" : ""); },
     queued: "بانتظار دور المعالجة…",
     stage: { extract: "جارٍ استخراج الصوت…", plan: "جارٍ البحث عن الوقفات الطبيعية…", separate: "جارٍ فصل الأصوات عن الخلفية…",
       speakers: "جارٍ تحديد المتحدثين…", transcribe: "جارٍ تفريغ الكلام…", build: "جارٍ بناء النص…",
@@ -1134,11 +1136,12 @@ function renderJob() {
     var label = (j.stage === "queued" || !j.stage) ? T.queued : (T.stage[j.stage] || j.message || "");
     var extra = "";
     if (j.message && (j.stage === "transcribe" || j.stage === "separate" || j.stage === "translate" || j.stage === "speak" || j.stage === "mix" || j.stage === "lipsync")) {
-      var m = String(j.message).match(/\(([^)]*)\)/); if (m) extra = " (" + m[1].replace(/part|lines|line|clip/g, "").replace(/\s+/g, " ").trim() + ")";
+      var m = String(j.message).match(/\(([^)]*)\)/); if (m) extra = " (" + m[1].replace(/part|lines|line|clip|try /g, "").replace(/\s+/g, " ").trim() + ")";
     }
     var wnote = j.stage === "lipsync" ? T.lipNote : ((j.status === "confirmed" || j.status === "dubbing") ? T.dubbingNote : (j.restoring ? T.restoringNote : T.analyzingNote));
     h += "<p style='font-weight:600;'>" + esc(label + extra) + " <span style='color:var(--text-muted);font-weight:400;'>" + (j.percent || 0) + "%</span>" + (j.stage === "review" ? "" : q(esc(wnote))) + "</p>";
     if (j.stage === "review") h += "<p class='note'>" + esc(T.readyNote) + "</p>";
+    if (j.dub_time && (j.status === "confirmed" || j.status === "dubbing")) h += "<p class='note' id='dubTime'>" + esc(dubTimeText(j)) + "</p>";      // 1.124.0
   } else if (j.status === "failed") {
     h += name + "<p class='ld-err'>" + esc(safeErr(j.error || j.message, T.genericErr)) + "</p>";
     h += '<div class="ld-row-btns"><button id="btnNew">' + esc(T.startNew) + '</button><button class="btn-plain" id="btnDelete">' + esc(T.deleteBtn) + "</button></div>";
@@ -1780,6 +1783,13 @@ function sendPart(url, blob, onBytes) {
 
 var upInfo = { id: "", sent: 0, size: 0, eta: null };       // the upload running in this tab (the page's poll replaces cur)
 
+// 1.124.0: time so far and a rough estimate of the time left (from the progress; before 15% from the estimate at the start)
+function dubTimeText(j) {
+  var t = j.dub_time || {}, pct = j.percent || 0, el = Math.round((t.elapsed || 0) / 60), left = null;
+  if (pct >= 15 && pct < 100) left = Math.round((t.elapsed || 0) * (100 - pct) / pct / 60);
+  else if (t.max) left = Math.max(1, t.max - el);
+  return T.dubTime(el, left, t.min || 0, t.max || 0);
+}
 function upPct(j) { return (uploading && upInfo.id === j.id && upInfo.size) ? Math.min(99, Math.floor(100 * upInfo.sent / upInfo.size)) : (j.percent || 0); }
 
 function upText(j) {
