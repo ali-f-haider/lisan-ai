@@ -6262,6 +6262,111 @@ def _acting_estimate(duration_sec):
     return seed_acting.line_price(n_ + int(math.ceil(n_ * ACT_RETAKE_SHARE)))
 
 
+# 1.126.0: with film-like acting on every line the copied voice is only the fallback (Ali's last dubs: 4 to 8 of 67-108 lines),
+# yet every speaker was copied and given the Arabic accent first (about 10 minutes and 5 credits a speaker). Now a ready-made voice
+# of the same gender speaks the measuring take of each line (its length decides the shortening; nobody hears it when the line is
+# acted) and a speaker is copied only when one of his lines keeps the standard voice. LONGDUB_LAZY_CLONES=0 restores the old order.
+LAZY_CLONES = os.environ.get("LONGDUB_LAZY_CLONES", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _lazy_clones(plan):
+    import seed_acting
+    return bool(LAZY_CLONES and int((plan or {}).get("acting") or 0) and (plan or {}).get("acting_ids", "x") is None
+                and seed_acting.ready(FAL_API_KEY, GEMINI_API_KEY))
+
+
+def _measure_voices(job, dub, sp_ids, rows_all, d, names):
+    """1.126.0: the voice sample from the film for every speaker (editrefs, for the acting) and a ready-made voice of his gender
+    for the measuring takes. Returns {speaker: voice id}, or None when no ready-made voice is there (then voices are copied
+    first, as before). Never raises."""
+    try:
+        measure = dub.setdefault("measure", {})
+        refs_ = job_dir(job["id"]) / "editrefs"
+        refs_.mkdir(parents=True, exist_ok=True)
+        stock_ = {}
+        for spid in sp_ids:
+            if not (refs_ / f"{spid}.wav").exists():
+                wav, secs = _clone_sample(job, spid, rows_all, d)
+                if wav is not None:
+                    if secs >= 1.0:
+                        shutil.copyfile(wav, refs_ / f"{spid}.wav")
+                    try:
+                        wav.unlink()
+                    except Exception:
+                        pass
+            if measure.get(spid):
+                continue
+            g = _list_gender(job, spid) or _speaker_gender(rows_all, spid) or "male"
+            if g not in stock_:
+                stock_[g] = _stock_voice(g, INWORLD_API_KEY)
+            if not stock_[g]:
+                return None
+            measure[spid] = stock_[g]["voice_id"]
+        _save(job)
+        _ev(job, "voices_deferred", "info", f"{len(sp_ids)} speaker(s): voice samples from the film ready; voices are copied only "
+            "for speakers with a line in the standard voice (measuring takes with a ready-made voice)")
+        return measure
+    except Exception as ex:
+        print(f"[longdub] measuring voices not set up (voices are copied first): {type(ex).__name__}: {ex}")
+        return None
+
+
+def _final_voices(job, dub, rows, voice_for, loud_ref, d, prepare=None):
+    """1.126.0: every line that is not an acted take (refused, meaning changed, no sample...) is spoken again with its speaker's
+    real voice (voice_for copies it on first use); it keeps its wording, place and fitting. Never raises."""
+    try:
+        need = [r for r in rows if r["segment_id"] in dub["lines"] and dub["lines"][r["segment_id"]].get("engine") != "seed"
+                and not dub["lines"][r["segment_id"]].get("final_voice")]
+        if need and prepare is not None:
+            prepare([r["speaker_id"] for r in need])          # every voice that is needed is copied first, the accents all at once
+        for k, r in enumerate(need):
+            sid = r["segment_id"]
+            ctx = (dub.get("ctx") or {}).get(sid)
+            if not ctx:
+                continue
+            _mark(job, "speak", 73, f"Speaking the remaining lines in their own voice ({k + 1} of {len(need)})...")
+            v = voice_for(r["speaker_id"])
+            text = f"{ctx['tag']}{ctx['text']}"
+            audio, err = _tts_with_retry(v, text, r.get("waqf"), ctx["gap"], job.get("delivery_mode"))
+            if audio is None:
+                _ev(job, "line_generation", "failed", f"{sid}: the final voice could not speak it ({err}); the measuring take stays")
+                continue
+            raw = d / "lines" / f"{sid}_final.mp3"
+            raw.write_bytes(audio)
+            old = dub["lines"][sid]
+            m = _fit_line(raw, d / "fit" / f"{sid}.wav", ctx["slot"], ctx["room"], loud_ref, float(r["start"]))
+            for k_ in ("start", "seg", "chars", "pace"):
+                if k_ in old:
+                    m[k_] = old[k_]
+            m["voice_text"] = _voice_text(text, r.get("waqf"), ctx["gap"])
+            m["final_voice"] = True
+            dub["lines"][sid] = m
+            raw.unlink(missing_ok=True)
+        _save(job)
+        if need:
+            _ev(job, "final_voices", "ok", f"{len(need)} line(s) in the standard voice spoken with the speaker's copied voice")
+    except Exception as ex:
+        import traceback
+        print(f"[longdub] final voices: {ex}\n{traceback.format_exc()}")
+
+
+def _refund_unused_clones(job, uid, dub, sp_ids, plan, names):
+    """1.126.0: the clone charge back for every speaker whose voice was never copied (all his lines were acted). Once each."""
+    refund = int((plan or {}).get("clone_each") or 0)
+    done = dub.setdefault("clone_refunded", {})
+    back = []
+    for spid in sp_ids:
+        if not refund or spid in dub["voices"] or done.get(spid):
+            continue
+        if _remaining(job, "dub") >= refund and _refund(job, uid, refund, "dub", f"clone:{spid}"):
+            done[spid] = refund
+            back.append(names.get(spid) or spid)
+    _save(job)
+    if back:
+        _ev(job, "clone_refund", "ok", f"{len(back)} voice(s) never needed copying (every line acted): {len(back) * refund} credits back "
+            f"({', '.join(back)[:400]})", len(back) * refund)
+
+
 def _seed_too_slow(arabic, slot):
     """1.121.0: the pace check of a film-like take (the same rule as for the standard voice, _slow_take): a take read slower than
     SLOW_TAKE_RATE letters a second that is longer than the original line is tried again."""
@@ -7026,26 +7131,12 @@ def _run_dubbing(job):
                 _save(job)
                 _ev(job, "voice_cloned", "failed", f"{names.get(spid)}: {err}")
 
-        for i, spid in enumerate(sp_ids):
-            if spid in dub["voices"] or spid in dub["fallback"]:
-                continue
-            _mark(job, "clone", 3 + int(7 * i / max(1, len(sp_ids))), f"Copying the voice of {names.get(spid, spid)}...")
-            _make_voice(spid, CLONE_MIN_REFERENCE_S)
-        if not dub["voices"]:
-            # Nobody had enough speech for the normal minimum (a very short video):
-            # there is no better voice to borrow, so copy each speaker from what they have.
-            for spid in [s for s in sp_ids if s in dub["fallback"] and not dub["fallback"][s]]:
-                _mark(job, "clone", 9, f"Copying the voice of {names.get(spid, spid)}...")
-                _make_voice(spid, 0.5)
-        # Optional (INWORLD_LOCALIZE=1): give each copied voice a native Arabic
-        # accent. All speakers are done at the same time; a voice that cannot be
-        # localized simply keeps sounding as it is. Checkpointed, so a restart
-        # never asks (and pays) twice.
-        if inworld_service.LOCALIZE_ENABLED and dub["voices"]:
+        def _localize(stage_pct):
+          if inworld_service.LOCALIZE_ENABLED and dub["voices"]:
             done_loc = dub.setdefault("localized", {})
             todo = [s for s in sp_ids if s in dub["voices"] and s not in done_loc]
             if todo:
-                _mark(job, "clone", 10, "Giving the voices a native Arabic accent...")
+                _mark(job, "clone" if stage_pct < 50 else "speak", stage_pct, "Giving the voices a native Arabic accent...")
                 t0 = time.time()
                 results = inworld_service.localize_many({s: dub["voices"][s] for s in todo}, INWORLD_API_KEY,
                                                         inworld_service.gemini_chooser(job["id"]))
@@ -7057,35 +7148,90 @@ def _run_dubbing(job):
                          f"(listening scores {res.get('scores') or 'none'}) {res.get('note') or ''}, {time.time() - t0:.0f}s, answer {res.get('answer')}") if res.get("ok")
                         else f"{names.get(spid)}: {res.get('error')} (the plain copied voice is used)")
                 _save(job)
-        good = [s for s in sp_ids if s in dub["voices"]]
-        if not good:
-            _fail(job, "We couldn't copy the speakers' voices from this video", "dub")
-            return
-        # A speaker whose voice couldn't be copied (or had too little clear
-        # speech to copy well) borrows a copied voice - the busiest speaker of
-        # the same gender when there is one - and its clone charge is refunded.
-        busiest = max(good, key=lambda s: sum(1 for r in rows if r.get("speaker_id") == s))
-        for spid in [s for s in sp_ids if s in dub["fallback"] and not dub["fallback"][s]]:
-            donor = _pick_donor(spid, good, rows, job)
-            want = _list_gender(job, spid) or _speaker_gender(rows, spid)
-            stock = None
-            if want and (_list_gender(job, donor) or _speaker_gender(rows, donor)) != want:
-                stock = _stock_voice(want, INWORLD_API_KEY)       # no copied voice of this gender: one of ours, never the other gender
-            dub["fallback"][spid] = stock["voice_id"] if stock else dub["voices"][donor]
-            refund = int(plan["clone_each"])
-            if refund and _remaining(job, "dub") >= refund:
-                if _refund(job, uid, refund, "dub", f"clone:{spid}"):
-                    _ev(job, "clone_refund", "ok", f"{names.get(spid)}: {refund} credits back", refund)
-                else:
-                    _ev(job, "clone_refund", "failed", f"{names.get(spid)}: the refund was not confirmed and will be retried")
-            job.setdefault("warnings", []).append(
-                f"The voice of {names.get(spid)} could not be copied, so " + ("one of our ready-made voices" if stock else f"{names.get(donor)}'s voice")
-                + " was used for those lines.")
-            _ev(job, "voice_borrowed", "ok", f"{names.get(spid)} ({want or 'gender unknown'}): " + (f"stock voice {stock.get('name')}" if stock else f"voice of {names.get(donor)}"))
-            _save(job)
+        lazy_ = _lazy_clones(plan)        # 1.126.0: every line is acted, so voices are copied only for the lines that need one
+        busiest = None
+        if lazy_:
+            _mark(job, "clone", 5, "Preparing the voices...")
+            measure_ = _measure_voices(job, dub, sp_ids, rows_all, d, names)
+            if measure_ is None:
+                lazy_ = False
+        if not lazy_:
+            for i, spid in enumerate(sp_ids):
+                if spid in dub["voices"] or spid in dub["fallback"]:
+                    continue
+                _mark(job, "clone", 3 + int(7 * i / max(1, len(sp_ids))), f"Copying the voice of {names.get(spid, spid)}...")
+                _make_voice(spid, CLONE_MIN_REFERENCE_S)
+            if not dub["voices"]:
+                # Nobody had enough speech for the normal minimum (a very short video):
+                # there is no better voice to borrow, so copy each speaker from what they have.
+                for spid in [s for s in sp_ids if s in dub["fallback"] and not dub["fallback"][s]]:
+                    _mark(job, "clone", 9, f"Copying the voice of {names.get(spid, spid)}...")
+                    _make_voice(spid, 0.5)
+            # Optional (INWORLD_LOCALIZE=1): give each copied voice a native Arabic
+            # accent. All speakers are done at the same time; a voice that cannot be
+            # localized simply keeps sounding as it is. Checkpointed, so a restart
+            # never asks (and pays) twice.
+            _localize(10)
+            good = [s for s in sp_ids if s in dub["voices"]]
+            if not good:
+                _fail(job, "We couldn't copy the speakers' voices from this video", "dub")
+                return
+            # A speaker whose voice couldn't be copied (or had too little clear
+            # speech to copy well) borrows a copied voice - the busiest speaker of
+            # the same gender when there is one - and its clone charge is refunded.
+            busiest = max(good, key=lambda s: sum(1 for r in rows if r.get("speaker_id") == s))
+            for spid in [s for s in sp_ids if s in dub["fallback"] and not dub["fallback"][s]]:
+                donor = _pick_donor(spid, good, rows, job)
+                want = _list_gender(job, spid) or _speaker_gender(rows, spid)
+                stock = None
+                if want and (_list_gender(job, donor) or _speaker_gender(rows, donor)) != want:
+                    stock = _stock_voice(want, INWORLD_API_KEY)       # no copied voice of this gender: one of ours, never the other gender
+                dub["fallback"][spid] = stock["voice_id"] if stock else dub["voices"][donor]
+                refund = int(plan["clone_each"])
+                if refund and _remaining(job, "dub") >= refund:
+                    if _refund(job, uid, refund, "dub", f"clone:{spid}"):
+                        _ev(job, "clone_refund", "ok", f"{names.get(spid)}: {refund} credits back", refund)
+                    else:
+                        _ev(job, "clone_refund", "failed", f"{names.get(spid)}: the refund was not confirmed and will be retried")
+                job.setdefault("warnings", []).append(
+                    f"The voice of {names.get(spid)} could not be copied, so " + ("one of our ready-made voices" if stock else f"{names.get(donor)}'s voice")
+                    + " was used for those lines.")
+                _ev(job, "voice_borrowed", "ok", f"{names.get(spid)} ({want or 'gender unknown'}): " + (f"stock voice {stock.get('name')}" if stock else f"voice of {names.get(donor)}"))
+                _save(job)
 
         def voice_for(spid):
+            if lazy_ and spid not in dub["voices"] and spid not in dub["fallback"]:
+                if dub.get("final_phase"):          # after the acting: a line spoken now is heard, so it gets the real voice
+                    _ensure_voices([spid])
+                    if spid in dub["voices"] or spid in dub["fallback"]:
+                        return dub["voices"].get(spid) or dub["fallback"].get(spid)
+                return (dub.get("measure") or {}).get(spid)
             return dub["voices"].get(spid) or dub["fallback"].get(spid) or dub["voices"][busiest]
+
+        def _ensure_voices(spids):
+            """1.126.0: copies the voices of these speakers when they are first needed (a line in the standard voice), gives them
+            the Arabic accent all at once, or lends another copied voice (or a ready-made one) when there is too little speech."""
+            todo_ = [s for s in dict.fromkeys(spids) if s not in dub["voices"] and not dub["fallback"].get(s)]
+            for k_, spid in enumerate(todo_):
+                _mark(job, "speak", 73, f"Copying the voice of {names.get(spid, spid)} ({k_ + 1} of {len(todo_)})...")
+                _make_voice(spid, CLONE_MIN_REFERENCE_S)
+            if todo_:
+                _localize(74)
+            for spid in todo_:
+                _borrow_if_needed(spid)
+            _save(job)
+
+        def _borrow_if_needed(spid):
+            if spid not in dub["voices"]:
+                good_ = [s for s in sp_ids if s in dub["voices"]]
+                want = _list_gender(job, spid) or _speaker_gender(rows, spid)
+                donor = _pick_donor(spid, good_, rows, job) if good_ else None
+                stock = None
+                if donor is None or (want and (_list_gender(job, donor) or _speaker_gender(rows, donor)) != want):
+                    stock = _stock_voice(want or "male", INWORLD_API_KEY)
+                dub["fallback"][spid] = (stock or {}).get("voice_id") or (dub["voices"][donor] if donor else (dub.get("measure") or {}).get(spid))
+                _ev(job, "voice_borrowed", "ok", f"{names.get(spid)} ({want or 'gender unknown'}): "
+                    + (f"stock voice {(stock or {}).get('name')}" if stock or not donor else f"voice of {names.get(donor)}"))
 
         # 2. speak every line, fit it to its slot ----------------------------
         loud_ref = wd / "vocals_mono.wav"
@@ -7166,6 +7312,8 @@ def _run_dubbing(job):
                     f"{sid} at {r['start']:.1f}s: {_ar_letters(r['arabic_text'])} -> {_ar_letters(new_text)} letters, "
                     f"length {meta['dur']:.2f}s for {room:.2f}s of room")
             dub["lines"][sid] = meta
+            dub.setdefault("ctx", {})[sid] = {"slot": slot, "room": room, "tag": tag, "gap": gap_,
+                                               "text": new_text or r["arabic_text"].strip()}      # 1.126.0: for _final_voices
             try:
                 raw.unlink()
             except Exception:
@@ -7177,6 +7325,13 @@ def _run_dubbing(job):
             if act_pend_:
                 _finish_acting(job, dub, rows, act_pend_, acting_pool, loud_ref, d)
             acting_pool.shutdown(wait=False, cancel_futures=True)
+        if lazy_:
+            # 1.126.0: the lines that kept the standard voice are spoken again with their speaker's own copied voice (copied
+            # now, only for those speakers); every speaker who was never copied gets his clone charge back
+            dub["final_phase"] = True
+            _save(job)
+            _final_voices(job, dub, rows, voice_for, loud_ref, d, prepare=_ensure_voices)
+            _refund_unused_clones(job, uid, dub, sp_ids, plan, names)
         _save(job)
         failed = list(dub["failed"])
         if n and len(failed) / float(n) > MAX_FAILED_LINE_SHARE:
