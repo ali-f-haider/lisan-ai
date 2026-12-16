@@ -877,8 +877,8 @@ def _discard(job):
 
 
 def accept(job, uid, agreed=False):
-    """User agreed to the estimate and the terms: check balance for the whole
-    estimate, charge the analysis part, and start the background worker.
+    """User agreed to the estimate and the terms: check the balance for the part
+    charged now (since 1.127.0), charge the analysis part, and start the background worker.
     Returns (True, None) or (False, (message, http_status))."""
     if job.get("status") != "estimated":
         return False, ("This job is not waiting for approval.", 409)
@@ -896,15 +896,15 @@ def accept(job, uid, agreed=False):
     need_now = (int(est["analysis"]) + int(est.get("flat", 0) or 0) + int(est.get("speaker_check", 0) or 0) + int(est.get("speech_check", 0) or 0)
                 + int(est.get("picture", 0) or 0))
     bal = Hooks.get_credits(uid)
-    # He must be able to cover the whole estimate (minus what he already paid)
-    # to proceed -- the exact voice cost is confirmed later after editing.
-    remaining_total = est["total"] - job["paid"]["fee"]
+    # 1.127.0: only the part charged now has to be covered. The rest of the estimate is a guess made before the lines exist
+    # (about 12 lines a minute for the acting, a per-minute voice price), so a long film with long quiet stretches was blocked by a
+    # guess (Ali, part 1: 41.5 min, 2727 credits guessed). The dubbing price is calculated from the real lines after the review and
+    # its own balance check (confirm_dub: "Dubbing costs N credits and you have M") stops a dub that cannot be paid.
     if bal is None:
         return False, ("Your balance could not be verified. Please retry.", 503)
-    if bal < remaining_total:
-        _ev(job, "accepted", "failed", f"not enough credits (need {remaining_total}, have {bal})")
-        return False, (f"Not enough credits. The full estimate is {est['total']} credits (you already paid {job['paid']['fee']}); "
-                       f"you have {bal}. Use Buy to top up.", 402)
+    if bal < need_now:
+        _ev(job, "accepted", "failed", f"not enough credits (need {need_now} now, have {bal})")
+        return False, (f"Not enough credits. The analysis costs {need_now} credits and you have {bal}. Use Buy to top up.", 402)
     with _lock_for(job["id"]):
         if job.get("status") != "estimated":
             return False, ("This job has already been submitted.", 409)

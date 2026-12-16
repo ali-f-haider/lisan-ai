@@ -319,6 +319,7 @@ var T = {
     estTimesShort: function (t) { return "⏱ Waiting time: about " + t.total_min + "–" + t.total_max + " min"; },
     priceTimeShort: function (a, b) { return "⏱ Dubbing takes about " + a + "–" + b + " min"; },
     estBalance: function (b) { return "Your balance: " + b + " credits"; },
+    estLaterTopUp: "Your balance covers the analysis. The dubbing price is calculated from your real lines after the review, and you may need to top up before the dubbing starts.",
     estAlready: function (n) { return "You have already paid " + n + " credits for this estimate — it counts toward the total."; },
     estNow: function (n) { return "If you accept, " + n + " credits are charged now for the analysis and processing. The rest is charged only after you review the text and confirm the exact price."; },
     estDeclineNote: "If you don't accept, that is all you pay.",
@@ -627,6 +628,7 @@ var T = {
     estTimesShort: function (t) { return "⏱ مدة الانتظار: نحو " + t.total_min + "–" + t.total_max + " دقيقة"; },
     priceTimeShort: function (a, b) { return "⏱ تستغرق الدبلجة نحو " + a + "–" + b + " دقيقة"; },
     estBalance: function (b) { return "رصيدك: " + b + " رصيد"; },
+    estLaterTopUp: "رصيدك يكفي للتحليل. يُحسب سعر الدبلجة من سطورك الفعلية بعد المراجعة، وقد تحتاج إلى شحن رصيدك قبل أن تبدأ الدبلجة.",
     estAlready: function (n) { return "دفعت مسبقاً " + n + " رصيد لهذا التقدير — ويُحتسب من الإجمالي."; },
     estNow: function (n) { return "عند الموافقة يُخصم " + n + " رصيد الآن للتحليل والمعالجة. والباقي لا يُخصم إلا بعد أن تراجع النص وتؤكد السعر النهائي."; },
     estDeclineNote: "إذا لم توافق فهذا كل ما تدفعه.",
@@ -1215,7 +1217,10 @@ function renderEstimate(j) {
   var e = j.estimate || {}, paid = (j.paid && j.paid.fee) || 0;
   var bal = cfg ? cfg.credits : null;
   var remaining = (e.total || 0) - paid;
-  var short = (bal !== null && bal !== undefined) && bal < remaining;
+  // 1.127.0: only the part charged now has to be covered (the rest is a guess; the dubbing price is checked again after the review)
+  var nowDue = (e.analysis || 0) + (e.flat || 0) + (e.speaker_check || 0) + (e.speech_check || 0) + (e.picture || 0);
+  var short = (bal !== null && bal !== undefined) && bal < nowDue;
+  var laterTopUp = !short && (bal !== null && bal !== undefined) && bal < remaining;
   var n = e.speakers || e.assumed_speakers || 2;
   var lipOn = !!(e.lipsync_wanted);
   var items = qli(T.estFeeRow, e.fee, T.estFeeSub) + qli(T.estAnalysisRow, e.analysis, T.estAnalysisSub) +
@@ -1239,7 +1244,8 @@ function renderEstimate(j) {
   if (j.status === "estimated") h += subRow(j) + glossHtml(j, false);
   h += '<div class="ld-terms"><details class="ld-termsbox"><summary>' + esc(T.termsHeading) + "</summary><ul>" + T.terms(e).map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></details>" +
        '<label class="ld-agree"><input type="checkbox" id="agreeBox"><span>' + esc(T.agree) + "</span></label></div>";
-  if (short) h += "<p class='ld-err'>" + esc(T.notEnough(remaining, bal)) + ' <a href="/pricing" style="color:inherit;">' + esc(T.buyCredits) + "</a></p>";
+  if (short) h += "<p class='ld-err'>" + esc(T.notEnough(nowDue, bal)) + ' <a href="/pricing" style="color:inherit;">' + esc(T.buyCredits) + "</a></p>";
+  else if (laterTopUp && j.status === "estimated") h += "<p class='ld-times'>" + esc(T.estLaterTopUp) + "</p>";
   h += '<div class="ld-row-btns"><button class="green" id="btnAccept" disabled>' + esc(T.acceptBtn) + '</button><button class="btn-plain" id="btnDelete">' + esc(T.declineBtn) + "</button></div>";
   window._estShort = short;
   return h;
