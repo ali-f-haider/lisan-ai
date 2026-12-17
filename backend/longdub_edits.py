@@ -567,11 +567,16 @@ def run(job):
                 parent['edit_voice_last_used'] = time.time()
                 ld._save(parent); ld._save(job)
         line_checks, word_futs = {}, {}
-        for i, row in enumerate(plan['rows']):
+        # 1.128.3: three passes instead of one line at a time. (1) every selected line is spoken in the copied voice and fitted;
+        # (2) the lines with film-like acting are acted ALL AT THE SAME TIME (each can need up to 4 takes of 1-2.5 minutes:
+        # Ali, 17 Dec 2026, 9 short lines took over 1.5 hours one after the other); (3) each line is finished as before.
+        n_rows = len(plan['rows'])
+        todo = [(i, row) for i, row in enumerate(plan['rows'])
+                if not (row['segment_id'] in checkpoint and (fit / f"{row['segment_id']}.wav").exists())]
+        prep = {}
+        for k_, (i, row) in enumerate(todo):
             sid = row['segment_id']
-            if sid in checkpoint and (fit / f'{sid}.wav').exists():
-                continue
-            ld._mark(job, 'speak', 5 + int(i * 65 / len(plan['rows'])), f'Correcting selected line {i + 1} of {len(plan["rows"])}…')
+            ld._mark(job, 'speak', 5 + int(k_ * 20 / max(1, len(todo))), f'Speaking selected line {i + 1} of {n_rows}…')
             voice = job.get('correction_voices', {}).get(row['speaker_id']) or voice_map.get(row['speaker_id'])
             _later = sorted(r['start'] for r in rows(parent) if r['segment_id'] != sid and r['start'] >= row['end'] - 0.05)
             gap = (_later[0] - row['end']) if _later else 99.0       # silence after the line: a long one is a real stop
@@ -589,8 +594,42 @@ def run(job):
             room = max(slot, (_later[0] - 0.05 - row['start']) if _later else total - row['start'])
             ref = ld._wd(source) / 'vocals_mono.wav' if source else refs / f'{row["speaker_id"]}.wav'
             meta = ld._fit_line(raw, fit / f'{sid}.wav', slot, room, ref, row['start'] if source else 0)
-            if sid in (plan.get('acting_ids') or []):
-                meta = _acting_take(job, parent, row, voice, work, fit, meta, slot, room, ref, row['start'] if source else 0)
+            prep[sid] = {'voice': voice, 'gap': gap, 'voice_text': voice_text, 'raw': raw, 'slot': slot, 'room': room, 'ref': ref,
+                         'meta': meta}
+        acting_rows = [row for _i, row in todo if row['segment_id'] in (plan.get('acting_ids') or [])]
+        if acting_rows:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            import seed_acting
+            n_act = len(acting_rows)
+            ld._mark(job, 'speak', 25, f'Acting the lines like the original (0 of {n_act} done)…'); ld._save(job)
+
+            def _act_one(row):
+                # each line on its own small job record (so the worker threads never touch the job that is being saved)
+                p_ = prep[row['segment_id']]
+                own = {'id': job['id'], 'acting': {}, 'percent': job.get('percent')}
+                m_ = _acting_take(own, parent, row, p_['voice'], work, fit, p_['meta'], p_['slot'], p_['room'], p_['ref'],
+                                  row['start'] if source else 0)
+                return m_, own['acting']
+            with ThreadPoolExecutor(max_workers=max(1, min(int(seed_acting.settings().get('workers') or 4), n_act)),
+                                    thread_name_prefix='edit-acting') as pool_:
+                futs_ = {pool_.submit(_act_one, row): row['segment_id'] for row in acting_rows}
+                for n_done, f_ in enumerate(as_completed(futs_), 1):
+                    sid_ = futs_[f_]
+                    try:
+                        m_, acted_ = f_.result()
+                        prep[sid_]['meta'] = m_
+                        job.setdefault('acting', {}).update(acted_)
+                    except Exception as ex_:
+                        job.setdefault('acting', {})[sid_] = f'not used ({type(ex_).__name__})'
+                    ld._mark(job, 'speak', 25 + int(n_done * 35 / n_act), f'Acting the lines like the original ({n_done} of {n_act} done)…')
+                    ld._save(job)
+        for k_, (i, row) in enumerate(todo):
+            sid = row['segment_id']
+            ld._mark(job, 'speak', 60 + int(k_ * 10 / max(1, len(todo))), f'Finishing selected line {i + 1} of {n_rows}…')
+            p_ = prep[sid]
+            voice, gap, voice_text, raw, slot, room, ref, meta = (p_['voice'], p_['gap'], p_['voice_text'], p_['raw'], p_['slot'],
+                                                                p_['room'], p_['ref'], p_['meta'])
+            _later = sorted(r['start'] for r in rows(parent) if r['segment_id'] != sid and r['start'] >= row['end'] - 0.05)
             # 1.118.0: a take read unnaturally slowly is spoken again (the same instruction once more, then the feeling alone);
             # the fastest take is used. A customer who asked for a slow reading gets what they asked for.
             if meta.get('engine') != 'seed' and ld._slow_take(row['arabic_text'], meta, slot) and not inworld_service.wants_slow(row):

@@ -431,6 +431,8 @@ var T = {
     spkMax: function (m) { return "You can have up to " + m + " speakers."; },
     confirmHeading: "4. Confirm and dub",
     checkPrice: "Check the price", refreshPrice: "Update the price", checking: "Checking…",
+    checkingTash: function (n) { return "Adding tashkeel to " + n + " line" + (n === 1 ? "" : "s") + ", then working out the price… On a long film the first check can take a few minutes."; },
+    checkingPrice: "Working out the price… On a long film the first check can take a minute or two.",
     priceTashkeel: function (n) { return "✍️ Tashkeel was added to " + n + " line" + (n === 1 ? "" : "s") + " that had none. Check the lines above and the new price."; },
     priceLines: function (n, chars) { return n + " lines · " + chars + " characters of Arabic"; },
     priceVoice: "Arabic voice generation", priceClones: function (n, each) { return "Voice cloning (at most; only the voices that are needed are cloned, the rest is given back): " + n + " speaker" + (n === 1 ? "" : "s") + " × " + each; },
@@ -746,6 +748,8 @@ var T = {
     spkMax: function (m) { return "الحد الأقصى " + m + " متحدثين."; },
     confirmHeading: "٤. التأكيد والدبلجة",
     checkPrice: "اعرض السعر", refreshPrice: "حدّث السعر", checking: "جارٍ الفحص…",
+    checkingTash: function (n) { return "جارٍ إضافة التشكيل إلى " + (n === 1 ? "سطر واحد" : n === 2 ? "سطرين" : (n >= 3 && n <= 10) ? n + " أسطر" : n + " سطراً") + "، ثم حساب السعر… في الفيلم الطويل قد يستغرق الفحص الأول بضع دقائق."; },
+    checkingPrice: "جارٍ حساب السعر… في الفيلم الطويل قد يستغرق الفحص الأول دقيقة أو دقيقتين.",
     priceTashkeel: function (n) { return "✍️ أُضيف التشكيل إلى " + n + " سطراً لم يكن فيه تشكيل. راجع الأسطر أعلاه والسعر الجديد."; },
     priceLines: function (n, chars) { return n + " سطر · " + chars + " حرفاً عربياً"; },
     priceVoice: "توليد الصوت العربي", priceClones: function (n, each) { return "استنساخ الأصوات (حدّ أقصى؛ لا يُستنسخ إلا ما يلزم، ويُردّ الباقي): " + n + " متحدثين × " + each; },
@@ -2968,6 +2972,13 @@ function renderConfirm() {
 function loadPrice(quiet) {      // quiet === true: the automatic price on a redo, which never pops up an error box
   lastErr = ""; tashNote = "";
   var pb = $("btnPrice"); if (pb) { pb.disabled = true; pb.textContent = T.checking; }
+  // 1.128.2: say what the check is doing (lines without any tashkeel mark get it first; that is the slow part on a long film)
+  try {
+    var noMarks = (segs || []).filter(function (s) { var a = String(s.arabic_text || "").trim(); return a && !/[\u064B-\u0652]/.test(a); }).length;
+    var ca = $("confirmArea");
+    if (ca && !$("priceProgress")) { var pp = document.createElement("p"); pp.id = "priceProgress"; pp.className = "ld-times"; ca.appendChild(pp); }
+    if ($("priceProgress")) $("priceProgress").textContent = noMarks ? T.checkingTash(noMarks) : T.checkingPrice;
+  } catch (e) {}
   return flushSave().then(function () { return saveSpeakersIfPending(); }).then(function () {
     return api("GET", "/api/longdub/" + cur.id + "/preview");
   }).then(function (r) {

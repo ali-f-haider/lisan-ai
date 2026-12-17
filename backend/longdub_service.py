@@ -5478,6 +5478,28 @@ def set_lipsync_resolution(job, uid, res):
     return True, None
 
 
+def _music_quote_key(wd, rows, removals):
+    """1.128.2: everything the music repair count depends on, as one short text: the speech map, each line's times (as
+    speech_spans reads them), the removed speech and the sound files (size and time). A change to any of them counts again."""
+    import hashlib
+
+    def stat_(p):
+        try:
+            s = Path(p).stat()
+            return [s.st_size, int(s.st_mtime)]
+        except Exception:
+            return None
+    parts = {
+        "map": stat_(wd / "speech_spans.json"),
+        "rows": [[bool(r.get("text")), bool(r.get("added")), bool(r.get("manual_time")), r.get("source_start"), r.get("source_end"),
+                  r.get("start"), r.get("end")] for r in rows],
+        "removals": removals if removals is not None else stat_(wd / "speech_removals.json"),
+        "files": [stat_(wd / n) for n in ("background.wav", "vocals_mono.wav", "audio.wav")],
+        "v": 1,
+    }
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
 def music_quote(job, removals=None):
     wd = _wd(job)
     bg = wd / "background.wav"
@@ -5485,10 +5507,28 @@ def music_quote(job, removals=None):
         return {"repairs": 0, "max_credits": 0}
     fee = max(0, int(_job_pricing(job).get("music_fill_credits", 10)))
     try:
-        spans = dub_background.speech_spans(wd / "speech_spans.json", read_segments(job), removals=removals)
-        muted = wd / "price_music_muted.wav"
-        clean = dub_background.mute(bg, wd / "vocals_mono.wav", muted, spans)
-        count = dub_background.count_repairs(clean, spans, wd / "price_music.pcm", original=bg, recording=wd / "audio.wav", vocals=wd / "vocals_mono.wav") if clean == muted else 0
+        rows_ = read_segments(job)
+        spans = dub_background.speech_spans(wd / "speech_spans.json", rows_, removals=removals)
+        # 1.128.2: the count is kept and made again only when what it depends on changes (the speech times, the removed
+        # speech, the sound files). It read the whole background of the film on every "Check the price" (minutes on a
+        # 41-minute film, every click).
+        key_ = _music_quote_key(wd, rows_, removals)
+        cache_ = wd / "music_quote.json"
+        count = None
+        try:
+            c_ = json.loads(cache_.read_text(encoding="utf-8"))
+            if c_.get("key") == key_:
+                count = int(c_["count"])
+        except Exception:
+            count = None
+        if count is None:
+            muted = wd / "price_music_muted.wav"
+            clean = dub_background.mute(bg, wd / "vocals_mono.wav", muted, spans)
+            count = dub_background.count_repairs(clean, spans, wd / "price_music.pcm", original=bg, recording=wd / "audio.wav", vocals=wd / "vocals_mono.wav") if clean == muted else 0
+            try:
+                cache_.write_text(json.dumps({"key": key_, "count": int(count)}), encoding="utf-8")
+            except Exception:
+                pass
         if count and (not FAL_API_KEY or not music_fill.ENABLED):
             raise ValueError("Music inpainting is unavailable right now.")
     except Exception as ex:
