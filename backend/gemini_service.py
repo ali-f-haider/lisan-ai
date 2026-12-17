@@ -314,7 +314,7 @@ Segments:
     return {"status": "success", "translated_segments": translated_segments}
 
 
-def add_tashkeel_lines(job_id: str, items: list, api_key: str):
+def add_tashkeel_lines(job_id: str, items: list, api_key: str, complete: bool = False):
     """Adds Arabic tashkeel (diacritics) to the lines that need it.
     items: [{"segment_id": ..., "arabic_text": ...}]. Returns
     {segment_id: text_with_tashkeel}, or None when the AI service did not
@@ -323,12 +323,15 @@ def add_tashkeel_lines(job_id: str, items: list, api_key: str):
         return None
     prompt = (
         "You are an Arabic diacritization (tashkeel) engine.\n"
-        "Add full, correct Arabic tashkeel (harakat) to every Arabic word in each text below that has none.\n"
+        + ("Add full, correct Arabic tashkeel (harakat) to every Arabic word in each text below that has none or only some of its marks.\n"
+           if complete else "Add full, correct Arabic tashkeel (harakat) to every Arabic word in each text below that has none.\n") +
         "STRICT RULES:\n"
         "- Do NOT translate.\n"
         "- Do NOT change, add, remove, or reorder any words or letters.\n"
         "- On a command that starts with a plain alif (ا), put kasra on the alif (اِدْفَعْ, اِذْهَبْ), or damma when the third letter takes damma (اُكْتُبْ, اُخْرُجْ); never fatha. A verb that says I and starts with أ (أَدْفَعُ) keeps its fatha.\n"
-        "- Words that already carry tashkeel must stay exactly as they are.\n"
+        + ("- A word that carries only SOME of its marks (the person set one vowel, for example the ending): keep every mark that is "
+           "there exactly as it is and add only the missing ones around it. A word that is already fully marked stays exactly as it is.\n"
+           if complete else "- Words that already carry tashkeel must stay exactly as they are.\n") +
         "- Keep punctuation and spacing exactly as is.\n"
         '- Return ONLY a valid JSON array: [{"segment_id": "...", "arabic_text": "..."}]\n'
         "Texts:\n" + json.dumps(items, ensure_ascii=False, indent=1)

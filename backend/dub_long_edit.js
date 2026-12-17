@@ -181,6 +181,7 @@ var EMO_AR = {"neutral": "محايد", "happy": "سعيد", "sad": "حزين", "
         notify('info',tr('Enter the start and end times manually for precise placement.','أدخل وقت البداية والنهاية يدوياً لتحديد موضع السطر بدقة.'));
       }
       $('saveState').textContent=tr('Saved','تم الحفظ'); renderLines();
+      if(data.tashkeel_complete) notify('info',tr('Every word of this line already has its tashkeel, so nothing was added. To have a word done again, delete its marks first.','كل كلمات هذا السطر مشكّلة، فلم يُضف شيء. لإعادة تشكيل كلمة، احذف علاماتها أولاً.'));
     } catch(ex) { error(ex); }
     finally { setBusy(false); }
   }
