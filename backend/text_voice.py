@@ -1002,7 +1002,7 @@ def start_prepare(job):
         if res is False:
             _close(job, "prepare")          # the ledger refused it: nothing was charged, the next try gets a new ID
             _save(job)
-            return False, (f"Not enough credits. This step costs {price} credits. Use Buy to top up.", 402)
+            return False, (f"Not enough credits. This step costs {price} credits. Click your credits at the top of the page to top up.", 402)
         if not _debit_ok(res):
             return False, ("Your payment could not be confirmed. Please try again.", 503)
         job["busy"], job["percent"], job["error"] = "prepare", 0, ""
@@ -1237,7 +1237,7 @@ def start_speak(job):
             if res is False:
                 _close(job, "speak")
                 _save(job)
-                return False, (f"Not enough credits. This costs {price} credits. Use Buy to top up.", 402)
+                return False, (f"Not enough credits. This costs {price} credits. Click your credits at the top of the page to top up.", 402)
             if not _debit_ok(res):
                 return False, ("Your payment could not be confirmed. Please try again.", 503)
             job["ops"]["speak"]["confirmed"] = True

@@ -53,7 +53,7 @@ class RetentionIsDescribedOnceTests(unittest.TestCase):
         self.assertIn("voice_admin.retention_days(voice_data_dir)", service)
         self.assertRegex(service, r'LONGDUB_PROJECT_KEEP_DAYS"\) or 90\)')       # saved project: 90 days
         self.assertRegex(service, r'LONGDUB_PARK_HOURS"\) or 24\)')              # idle project: video leaves after 24 hours
-        self.assertIn('"uploading": 24, "estimated": 24, "failed": 24, "cancelled": 24', service)
+        self.assertIn('"uploading": 24, "estimated": 72, "failed": 24, "cancelled": 24', service)      # 1.128.0: estimates kept 3 days
         privacy = visible_text(read("privacy.html"))
         for must in ("6 hours", "24 hours", "90 days", "voice-retention period shown in the project", "when you delete the project"):
             self.assertIn(must, privacy)

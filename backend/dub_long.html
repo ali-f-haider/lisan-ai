@@ -26,7 +26,7 @@
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
     <button id="langBtn" class="btn-logout" title="Language" onclick="window._toggleLang()">العربية</button>
     <button id="darkModeBtn" class="btn-logout" title="Toggle dark mode" onclick="window._toggleDarkMode()">🌙</button>
-    <span class="credits-badge" style="display:inline-block;">💰 <span id="creditsNum">–</span> <span id="creditsWord">credits</span></span>
+    <a href="/pricing" class="credits-badge" title="Buy credits" style="display:inline-block;text-decoration:none;color:inherit;cursor:pointer;">💰 <span id="creditsNum">–</span> <span id="creditsWord">credits</span></a>
     <button id="backBtn" class="btn-logout" onclick="location.href='/app'">← Back to App</button>
     <button id="logoutBtn" class="btn-logout" onclick="try{sessionStorage.removeItem('lisan_notify_log');sessionStorage.removeItem('lisan_notify_log_owner');}catch(e){};fetch('/api/logout',{method:'POST'}).then(function(){location.href='/login'})">Log Out</button>
   </div>
@@ -287,6 +287,12 @@ var T = {
     noTrain: "🔒 We never use your media to train AI models. You can delete your files any time from your Account page.",
     dropHint: function (maxMin, maxMb) { return "MP4, MOV, MKV, WEBM, AVI, MP3, WAV, M4A · " + maxMin + " minutes max · up to " + maxMb + " MB"; },
     tooBig: function (mb, maxMb) { return "This file is " + mb + " MB. The limit is " + maxMb + " MB."; },
+    tooLongPre: function (min, maxMin) { return "This file is " + min + " minutes long. The limit is " + maxMin + " minutes. Nothing was uploaded and nothing was charged. Please split it into shorter parts."; },
+    tooLongLipPre: function (min, maxMin) { return "With lip-sync the limit is " + maxMin + " minutes and this video is " + min + " minutes long. Choose \"without lip-sync\" or use a shorter video. Nothing was uploaded."; },
+    estKeep: function (when) { return "This estimate is kept until " + when + "."; },
+    estGuessNote: "This total is an upper estimate made before the lines exist. The dubbing price is calculated from your real lines after the review, and you confirm it before it is charged.",
+    dubFailedNote: function (why) { return "The dubbing stopped before it finished" + (why ? " (" + why + ")" : "") + ". The dubbing credits were given back. Your lines are kept as they were: check them if you like, then start the dubbing again."; },
+    priceReserveNote: function (held, due) { return "Your balance covers the dubbing. " + held + " of the " + due + " credits are taken now; second takes and shortened lines beyond that are not charged. Music repairs are paid one by one while your balance covers them."; },
     jobHeading: "Your video",
     uploadingPct: function (p, a, b) { return "Uploading… " + p + "% (" + a + " of " + b + " parts)"; },
     // 1.107.1: megabytes sent and the time left, updated while every part is on its way
@@ -466,7 +472,7 @@ var T = {
     title: "لسان AI — دبلجة طويلة", credits: "رصيد", back: "→ العودة إلى التطبيق", logout: "تسجيل الخروج",
     introHeading: "🎞️ دبلجة طويلة",
     introText: function (maxMin, shortSec, lipSec) {
-      return "للفيديوهات الأطول من حدّ الدبلجة القصيرة (" + shortSec + " ثانية، و" + lipSec + " ثانية مع مزامنة الشفاه) — حتى " + maxMin + " دقائق. نعمل على الفيديو في الخلفية، قطعة صغيرة كل مرة، فيمكنك إغلاق هذه الصفحة وسنراسلك عبر البريد الإلكتروني عندما يجهز الملف المدبلج.";
+      return "للفيديوهات الأطول من حدّ الدبلجة القصيرة (" + shortSec + " ثانية، و" + lipSec + " ثانية مع مزامنة الشفاه) — حتى " + arMinutes(maxMin) + ". نعمل على الفيديو في الخلفية، قطعة صغيرة كل مرة، فيمكنك إغلاق هذه الصفحة وسنراسلك عبر البريد الإلكتروني عندما يجهز الملف المدبلج.";
     },
     introSteps: [
       "سمِّ مشروعك، وارفع الفيديو وأخبرنا بعدد المتحدثين. تدفع رسماً صغيراً للحصول على تقدير السعر والوقت للعملية كاملة — ويُحتسب من الإجمالي.",
@@ -570,7 +576,7 @@ var T = {
     lipAskLabel: "مزامنة الشفاه",
     lipNoText: "بدون مزامنة الشفاه — تبقى الصورة كما هي تماماً؛ ويُستبدل الكلام فقط بالدبلجة العربية.",
     lipYesText: "مع مزامنة الشفاه — يعيد الذكاء الاصطناعي توليد حركة أفواه المتحدثين لتطابق العربية. لملفات الفيديو فقط.",
-    lipAskNote: function (perSec, maxMin) { return "تكلفة مزامنة الشفاه " + perSec + " رصيد لكل ثانية من المقاطع التي يتحدث فيها أحد، وتستغرق وقتاً أطول بكثير. يمكن أن يصل طول الفيديو مع مزامنة الشفاه إلى " + maxMin + " دقائق. يعرض لك التقدير أعلى سعر ممكن قبل أن تقرر."; },
+    lipAskNote: function (perSec, maxMin) { return "تكلفة مزامنة الشفاه " + perSec + " رصيد لكل ثانية من المقاطع التي يتحدث فيها أحد، وتستغرق وقتاً أطول بكثير. يمكن أن يصل طول الفيديو مع مزامنة الشفاه إلى " + arMinutes(maxMin) + ". يعرض لك التقدير أعلى سعر ممكن قبل أن تقرر."; },
     lipUnavailable: "مزامنة الشفاه غير متاحة حالياً.",
     lipResLabel: "دقة مزامنة الشفاه:",
     lipResNote: "كلما ارتفعت الدقة صارت الصورة المُزامَنة أوضح وارتفع السعر لكل ثانية. يحتفظ الفيديو بشكله (طولي أو عرضي).",
@@ -594,8 +600,14 @@ var T = {
       stopped: "توقف جلب الفيديو من الرابط قبل اكتماله. اضغط \"أعد المحاولة بالرابط\"."
     },
     noTrain: "🔒 لا نستخدم وسائطك لتدريب نماذج الذكاء الاصطناعي. ويمكنك حذف ملفاتك في أي وقت من صفحة الحساب.",
-    dropHint: function (maxMin, maxMb) { return "MP4 وMOV وMKV وWEBM وAVI وMP3 وWAV وM4A · حتى " + maxMin + " دقائق · حتى " + maxMb + " ميغابايت"; },
+    dropHint: function (maxMin, maxMb) { return "MP4 وMOV وMKV وWEBM وAVI وMP3 وWAV وM4A · حتى " + arMinutes(maxMin) + " · حتى " + maxMb + " ميغابايت"; },
     tooBig: function (mb, maxMb) { return "حجم الملف " + mb + " ميغابايت. الحد الأقصى " + maxMb + " ميغابايت."; },
+    tooLongPre: function (min, maxMin) { return "مدة هذا الملف " + min + " دقيقة، والحد الأقصى " + arMinutes(maxMin) + ". لم يُرفع شيء ولم يُخصم أي رصيد. يُرجى تقسيمه إلى أجزاء أقصر."; },
+    tooLongLipPre: function (min, maxMin) { return "مع مزامنة الشفاه الحد الأقصى " + arMinutes(maxMin) + "، ومدة هذا الفيديو " + min + " دقيقة. اختر «بدون مزامنة الشفاه» أو استخدم فيديو أقصر. لم يُرفع شيء."; },
+    estKeep: function (when) { return "يُحتفظ بهذا التقدير حتى " + when + "."; },
+    estGuessNote: "هذا المجموع تقدير أعلى يُحسب قبل وجود السطور. يُحسب سعر الدبلجة من سطورك الفعلية بعد المراجعة، وتؤكّده قبل أن يُخصم.",
+    dubFailedNote: function (why) { return "توقفت الدبلجة قبل أن تكتمل، ورُدّ إليك رصيد الدبلجة. سطورك محفوظة كما هي: راجعها إن شئت، ثم ابدأ الدبلجة من جديد."; },
+    priceReserveNote: function (held, due) { return "رصيدك يكفي للدبلجة. يُخصم الآن " + held + " من أصل " + due + " رصيد، وما يزيد على ذلك من إعادة الأداء أو تقصير السطور لا يُحسب عليك. ويُدفع إصلاح الموسيقى إصلاحاً إصلاحاً ما دام رصيدك يكفي."; },
     jobHeading: "الفيديو الخاص بك",
     uploadingPct: function (p, a, b) { return "جارٍ الرفع… " + p + "٪ (" + a + " من " + b + " أجزاء)"; },
     uploadingMb: function (a, b, secs) {
@@ -816,6 +828,8 @@ function voiceRetentionText(s) {
 }
 function esc(s) { return voiceRetentionText(s).replace(/[&<>"']/g, function (c) { return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 function fmtTime(sec) { sec = Math.max(0, Math.round(sec || 0)); var m = Math.floor(sec / 60), s = sec % 60; return m + ":" + (s < 10 ? "0" : "") + s; }
+// 1.128.0: Arabic number agreement for minutes ("60 دقيقة", not "60 دقائق")
+function arMinutes(n) { n = Math.round(Number(n) || 0); return n === 1 ? "دقيقة واحدة" : n === 2 ? "دقيقتان" : (n >= 3 && n <= 10) ? n + " دقائق" : n + " دقيقة"; }
 function fmtMin(sec) { return (Math.round((sec || 0) / 6) / 10).toString(); }
 function fmtDate(ts) { try { return new Date(ts * 1000).toLocaleString(LANG === "ar" ? "ar" : undefined, { dateStyle: "medium", timeStyle: "short" }); } catch (e) { return ""; } }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -1233,6 +1247,7 @@ function renderEstimate(j) {
              paid ? esc(T.estAlready(paid)) + " " + esc(T.estDeclineNote) : ""];
   var h = "<p style='margin:4px 0 10px;color:var(--text-muted);'>" + esc(T.estIntro(j.filename, fmtMin(j.duration), n, lipOn)) + "</p>";
   h += '<p class="ld-totalline"><span>' + esc(T.estTotal) + "</span><strong>≈ " + e.total + " " + esc(T.credits) + "</strong>" + q(tip) + "</p>";
+  if (j.status === "estimated") h += "<p class='note' style='margin:2px 0 8px;'>" + esc(T.estGuessNote) + "</p>";
   if (j.has_video && cfg && cfg.picture_available && typeof j.picture_option === "boolean" && j.status === "estimated") {
     var picLabel = LANG === "ar" ? "تحليل الصورة أيضاً" : "Also analyse the picture";
     var picNote = LANG === "ar" ? "يُرسل مقطع صامت مصغّر مع نص الكلام وتوقيته لتحسين مراجعة المتحدثين. تظهر تكلفته بالنقاط هنا، ويُردّ ما يقابل الأجزاء التي تعذّر تحليلها." : "Sends a small silent clip with timed transcript lines to help review speakers. Its credit price is shown here; failed portions are refunded.";
@@ -1246,6 +1261,11 @@ function renderEstimate(j) {
        '<label class="ld-agree"><input type="checkbox" id="agreeBox"><span>' + esc(T.agree) + "</span></label></div>";
   if (short) h += "<p class='ld-err'>" + esc(T.notEnough(nowDue, bal)) + ' <a href="/pricing" style="color:inherit;">' + esc(T.buyCredits) + "</a></p>";
   else if (laterTopUp && j.status === "estimated") h += "<p class='ld-times'>" + esc(T.estLaterTopUp) + "</p>";
+  if (j.status === "estimated" && j.expires_at) {
+    var whenTxt = "";
+    try { whenTxt = new Date(j.expires_at * 1000).toLocaleString(LANG === "ar" ? "ar" : "en", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); } catch (e) {}
+    if (whenTxt) h += "<p class='ld-times'>" + esc(T.estKeep(whenTxt)) + "</p>";
+  }
   h += '<div class="ld-row-btns"><button class="green" id="btnAccept" disabled>' + esc(T.acceptBtn) + '</button><button class="btn-plain" id="btnDelete">' + esc(T.declineBtn) + "</button></div>";
   window._estShort = short;
   return h;
@@ -1682,6 +1702,24 @@ function nameOk() {
   return false;
 }
 
+// 1.128.0: the length of a picked file in seconds, read by the browser from the file's header (nothing is uploaded);
+// null when the browser cannot read this format or it takes too long.
+function readMediaSeconds(file) {
+  return new Promise(function (resolve) {
+    var done = false, url = null, el = null;
+    function finish(v) { if (done) return; done = true; try { if (el) { el.removeAttribute("src"); el.load(); } } catch (e) {} try { if (url) URL.revokeObjectURL(url); } catch (e) {} resolve(v); }
+    try {
+      el = document.createElement(/\.(mp3|wav|m4a|aac|flac|ogg)$/i.test(file.name) ? "audio" : "video");
+      el.preload = "metadata";
+      el.onloadedmetadata = function () { var d = el.duration; finish(isFinite(d) && d > 0 ? d : null); };
+      el.onerror = function () { finish(null); };
+      url = URL.createObjectURL(file);
+      el.src = url;
+      setTimeout(function () { finish(null); }, 8000);
+    } catch (e) { finish(null); }
+  });
+}
+
 function onFilePicked(file) {
   showUploadError("");
   lastErr = "";
@@ -1700,6 +1738,22 @@ function onFilePicked(file) {
   if (!nameOk()) return;
   var maxMb = cfg ? cfg.max_upload_mb : 2048;
   if (file.size > maxMb * 1048576) { showUploadError(T.tooBig(Math.round(file.size / 1048576), maxMb)); return; }
+  // 1.128.0: the length is read in the browser before anything is uploaded (before, a too-long film was uploaded in full and
+  // only then refused). If the browser cannot read it, the server still checks after the upload, as before.
+  if (!file._lenChecked) {
+    busyShow(T.busyFile);
+    readMediaSeconds(file).then(function (sec) {
+      busyHide();
+      var maxMinL = cfg ? cfg.max_min : 60;
+      var lipOn = !!($("lipYes") && $("lipYes").checked && !$("lipYes").disabled);
+      var lipMax = (cfg && cfg.lipsync && cfg.lipsync.max_min) || 0;
+      if (sec && sec > maxMinL * 60 + 1) { showUploadError(T.tooLongPre(fmtMin(sec), maxMinL)); return; }
+      if (sec && lipOn && lipMax && sec > lipMax * 60 + 1) { showUploadError(T.tooLongLipPre(fmtMin(sec), lipMax)); return; }
+      file._lenChecked = true;
+      onFilePicked(file);
+    });
+    return;
+  }
   var maxSp = cfg ? cfg.max_speakers : 20;
   // An empty box means "not sure": the server then detects the speakers on its own and never asks "you said N". The 2 sent along is
   // only the number the price estimate starts from.
@@ -1974,6 +2028,7 @@ function renderEditor() {
   head.innerHTML =
     "<div class='ld-projhead' id='projHead'></div><div id='reattachBox'></div>" +
     (cur.redo_of ? "<div class='ld-warn'>" + esc(T.redoNote) + "</div>" : "") +
+    (cur.dub_failed ? "<div class='ld-warn'>" + esc(T.dubFailedNote(cur.dub_failed.message)) + "</div>" : "") +
     "<p style='font-weight:600;margin:0 0 6px;'>" + esc(T.readyHead) + q([esc(T.editorNote), esc(T.projNote)]) + "</p>" +
     subNoteHtml(cur) +
     ((cur.warnings || []).map(function (w) { return "<div class='ld-warn'>" + esc(w) + "</div>"; }).join("")) +
@@ -2866,10 +2921,13 @@ function renderConfirm() {
     if (p.lines_without_arabic) h += "<div class='ld-warn'>" + esc(T.priceNoArabic(p.lines_without_arabic)) + "</div>";
     if (tashNote) h += "<div class='ld-warn'>" + esc(tashNote) + "</div>";
     if (lastErr) h += "<p class='ld-err'>" + esc(lastErr) + "</p>";
-    var maxDue = p.due + (musicPref && p.music ? p.music.max_credits : 0);
+    // 1.128.0: the balance has to cover the dubbing without its reserves; the server charges as much of the full price as it holds
+    var needMin = (p.need_min != null) ? p.need_min : p.due;
+    var maxDue = (p.credits != null) ? Math.max(needMin, Math.min(p.due, p.credits)) : p.due;
     var musicError = musicPref && p.music && p.music.error;
-    var short = p.credits == null || p.credits < maxDue;
-    if (short) h += "<p class='ld-err'>" + esc(T.notEnough(maxDue, p.credits == null ? "—" : p.credits)) + ' <a href="/pricing" style="color:inherit;">' + esc(T.buyCredits) + "</a></p>";
+    var short = p.credits == null || p.credits < needMin;
+    if (short) h += "<p class='ld-err'>" + esc(T.notEnough(needMin, p.credits == null ? "—" : p.credits)) + ' <a href="/pricing" style="color:inherit;">' + esc(T.buyCredits) + "</a></p>";
+    else if (p.credits < p.due + (musicPref && p.music ? p.music.max_credits : 0)) h += "<p class='ld-times'>" + esc(T.priceReserveNote(maxDue, p.due)) + "</p>";
     if (musicError) h += "<p class='ld-err'>" + esc(musicError) + "</p>";
     if (cfg && cfg.watermark) h += "<div class='ld-warn'>" + esc(T.wmNote) + ' <a href="/pricing">' + esc(T.buyCredits) + "</a></div>";
     h += '<div class="ld-room"><label for="roomPref">' + esc(T.roomLabel) + '</label><select id="roomPref">' +

@@ -4343,14 +4343,17 @@ function hideMediaBanner() {
 // ===== ADD-ON: Buy credits modal, post-purchase refresh, balance guards =====
 (function injectBuyUI() {
     var bar = document.getElementById("userBar");
-    if (!bar || document.getElementById("buyBtn")) return;
-    var right = bar.children[1];
-    var btn = document.createElement("button");
-    btn.id = "buyBtn";
-    btn.className = "btn-logout";
-    btn.textContent = "➕ Buy";
-    btn.onclick = openBuyModal;
-    right.insertBefore(btn, right.lastElementChild);
+    if (!bar || document.getElementById("buyModal")) return;
+    // 1.128.0: no separate "Buy" button; the credits in the header open the buy window (Ali)
+    var badge = document.getElementById("creditsDisplay");
+    if (badge) {
+        badge.style.cursor = "pointer";
+        badge.setAttribute("role", "button");
+        badge.setAttribute("tabindex", "0");
+        badge.title = window.currentLang === "ar" ? "شراء رصيد" : "Buy credits";
+        badge.onclick = function () { openBuyModal(); };
+        badge.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openBuyModal(); } };
+    }
 
     var modal = document.createElement("div");
     modal.id = "buyModal";
@@ -5938,6 +5941,9 @@ window.cleanOldClones = function () {
         [". Run ✨ Auto-Fix to correct the row.", ". استخدم ✨ الإصلاح التلقائي لتصحيح هذا السطر."],
         ["Use ➕ Buy to get a pack.", "استخدم ➕ شراء للحصول على باقة."],
         ["Use ➕ Buy.", "استخدم ➕ شراء."],
+        ["Click your credits at the top of the page to top up.", "اضغط على رصيدك أعلى الصفحة لشحنه."],
+        ["Click your credits at the top of the page to top up, then try again.", "اضغط على رصيدك أعلى الصفحة لشحنه، ثم حاول مرة أخرى."],
+        ["Click your credits at the top of the page to buy credits.", "اضغط على رصيدك أعلى الصفحة لشراء رصيد."],
         [" are no longer available. Re-clone in Step 3.5 or pick a voice in Step 4 before generating.", " لم تعد متاحة. أعد الاستنساخ في الخطوة 3.5 أو اختر صوتًا في الخطوة 4 قبل التوليد."],
         ["re-spoken. Cost ≈ ", "أُعيد نطقه. التكلفة ≈ "],
         [" credits. The final audio was rebuilt — play Step 6 at ", " رصيد. أُعيد بناء الصوت النهائي — شغّل الخطوة 6 عند "],

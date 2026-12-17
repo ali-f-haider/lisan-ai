@@ -448,6 +448,10 @@ def public_view(job):
         if t0_:
             v["dub_time"] = {"elapsed": int(max(0, time.time() - float(t0_))), "min": int(plan_.get("time_min") or 0),
                              "max": int(plan_.get("time_max") or 0)}
+    if job.get("status") == "editing" and isinstance(job.get("dub_failed"), dict):
+        v["dub_failed"] = {"message": job["dub_failed"].get("message") or "", "at": job["dub_failed"].get("at")}
+    if job.get("status") == "estimated":      # 1.128.0: the page says until when the estimate is kept
+        v["expires_at"] = float(job.get("updated") or _now()) + STALE_HOURS["estimated"] * 3600
     if job.get("status") == "done":
         v["file_available"] = result_file(job) is not None
         v["tracks"] = [k for k in TRACK_KINDS if track_file(job, k) is not None]
@@ -505,13 +509,20 @@ def _record_speed(kind, media_sec, elapsed_sec):
         print(f"[longdub] could not record speed: {ex}")
 
 
-def estimate_times(duration_sec, lipsync=False):
+def estimate_times(duration_sec, lipsync=False, acting=False):
     """Rough waiting time, as minute ranges: analysis (transcribe/translate),
     dubbing, and both together. The user's own reviewing time is not included.
     With lip-sync the lip-sync waiting time is reported separately
-    (lipsync_min/max) and is part of the totals."""
+    (lipsync_min/max) and is part of the totals.
+    acting (1.128.0): film-like acting is on; its takes (the slowest part of a dub) are counted the same way as in dub_price,
+    with the guessed number of lines (ACTING_EST_LINES_PER_MIN). Before, the first estimate left them out."""
     a = _speed_factor("analysis") * duration_sec
     d = _speed_factor("dubbing") * duration_sec + DUB_BASE_SEC
+    if acting:
+        try:
+            d += math.ceil(max(0.0, float(duration_sec)) / 60.0 * ACTING_EST_LINES_PER_MIN) * 45.0 / max(1, seed_acting.settings()["workers"])
+        except Exception:
+            pass
 
     def rng(x):
         lo = max(1, int(x * 0.7 / 60))
@@ -599,7 +610,7 @@ def compute_estimate(duration_sec, cfg, speakers=2, lipsync=False, lip_res=None,
         "speakers": speakers, "assumed_speakers": speakers,
         "lipsync_wanted": bool(lipsync), "lipsync": lip, "lipsync_per_sec": per_sec if lipsync else 0,
         "lipsync_res": _lip_res(lip_res) if lipsync else None,
-        "times": estimate_times(float(duration_sec), bool(lipsync)), "terms_version": TERMS_VERSION,
+        "times": estimate_times(float(duration_sec), bool(lipsync), acting=bool(acting)), "terms_version": TERMS_VERSION,
     }
 
 
@@ -838,7 +849,7 @@ def finish_upload(job, uid):
         # Keep the upload so the user can top up and retry finishing.
         os.replace(src, part)
         _ev(job, "upload_finished", "failed", f"not enough credits for the estimate fee (need {fee}, have {bal})")
-        return False, (f"Getting an estimate costs {fee} credits and you have {bal}. Use Buy to top up, then try again.", 402)
+        return False, (f"Getting an estimate costs {fee} credits and you have {bal}. Click your credits at the top of the page to top up, then try again.", 402)
     with _lock_for(job["id"]):
         job["duration"] = round(duration, 3)
         job["has_video"] = "video" in streams and job["ext"] in VIDEO_EXTS
@@ -904,7 +915,7 @@ def accept(job, uid, agreed=False):
         return False, ("Your balance could not be verified. Please retry.", 503)
     if bal < need_now:
         _ev(job, "accepted", "failed", f"not enough credits (need {need_now} now, have {bal})")
-        return False, (f"Not enough credits. The analysis costs {need_now} credits and you have {bal}. Use Buy to top up.", 402)
+        return False, (f"Not enough credits. The analysis costs {need_now} credits and you have {bal}. Click your credits at the top of the page to top up.", 402)
     with _lock_for(job["id"]):
         if job.get("status") != "estimated":
             return False, ("This job has already been submitted.", 409)
@@ -1373,15 +1384,54 @@ def _fail(job, message, refund_kind=None):
     _save(job)
     _ev(job, "job_failed", "failed", f"{original_message} | refunded={refunded} pending={pending} kind={refund_kind}", refunded or None)
     _delete_pending_voices(job)
+    # Only when every refund was confirmed: a payment whose refund is still pending stays on the failed job, so a new
+    # dub can never be mixed up with it.
+    kept = _back_to_review(job, message) if (refund_kind == "dub" and not pending) else False
     try:
         extra = f" We refunded {refunded} credits." if refunded else ""
         if pending:
             extra += f" {pending} credits are being returned to you; they will appear in your credit history shortly."
+        if kept:
+            after = ("Your project and all your lines are kept as they were. Open it on https://lisanai.org/dub-long, "
+                     "check the lines if you like, and start the dubbing again.")
+        else:
+            after = "You can start again from https://lisanai.org/dub-long"
         Hooks.send_email(uid, "Your Lisan AI long video could not be finished",
                          f"Hi,\n\nSorry, your long video \"{job['filename']}\" could not be finished: {message.rstrip('. ')}.{extra}\n\n"
-                         "You can start again from https://lisanai.org/dub-long\n\n-- Lisan AI")
+                         f"{after}\n\n-- Lisan AI")
     except Exception:
         pass
+
+
+def _back_to_review(job, message):
+    """1.128.0: a dub that stops is not the end of the project. Every dub failure says "please try again", but a failed
+    project offered only "Start a new project" and was deleted a day later, with all the lines the customer had reviewed.
+    Now the project goes back to the review (status "editing") with its lines, speakers and file; the dubbing part was
+    already given back above, so pressing the dub button again pays it again (a new payment record, see _charge).
+    The dubbing's own state (made lines, voices, acting) is cleared so the next run starts clean. True when it went back."""
+    try:
+        if not read_segments(job):
+            return False
+        with _lock_for(job["id"]):
+            if job.get("status") != "failed":
+                return False
+            old = job.pop("dub", None) or {}
+            job["dub_attempts"] = int(job.get("dub_attempts") or 0) + 1
+            job["dub_failed"] = {"message": message, "at": _now(), "lines_done": len(old.get("lines") or {})}
+            for k in ("dub_plan", "music_budget", "music_expected_repairs"):
+                job.pop(k, None)
+            shutil.rmtree(_wd(job) / "dub", ignore_errors=True)     # the stopped run's takes and mix: the next run makes its own
+            job["status"] = "editing"
+            job["stage"] = "review"
+            job["percent"] = 100
+            job["error"] = ""
+            job["message"] = "The dubbing stopped. Your lines are kept: start the dubbing again."
+        _save(job)
+        _ev(job, "back_to_review", "ok", f"dubbing stopped ({message}); the project is back in the review with its lines")
+        return True
+    except Exception as ex:
+        print(f"[longdub] {job.get('id')}: could not return to the review: {ex}")
+        return False
 
 
 # ------------------------------------------------------------ slot control
@@ -1454,6 +1504,25 @@ def _mark(job, stage, percent, message):
 def _concat_wavs(files, out_path):
     """Sample-exact join of same-format PCM wavs."""
     ffmpeg_utils.concat_audio_files(list(files), out_path)
+
+
+def _silent_wav(path, peak=4):
+    """1.128.1: True when this 16-bit WAV holds nothing but digital silence (every sample within +-peak of 32767, about
+    -78 dB). Never raises (False when it cannot be read)."""
+    try:
+        import wave
+        import numpy as np
+        with wave.open(str(path), "rb") as w:
+            if w.getsampwidth() != 2:
+                return False
+            while True:
+                buf = w.readframes(SAMPLE_RATE * 5)
+                if not buf:
+                    return True
+                if int(np.abs(np.frombuffer(buf, dtype="<i2").astype(np.int32)).max()) > peak:
+                    return False
+    except Exception:
+        return False
 
 
 def _silence_wav(seconds, out_path):
@@ -1644,7 +1713,9 @@ SPEAKER_CHECK_SHORT_SECONDS = 1.0
 # Since 1.96.2 the reserve is 4 + 8 per minute: with the reading check on Flash and brief thinking (1.96.0) the Prophet Ahmed
 # chapter 1 (13.3 min) used 64 of the 270 credits reserved; 8 per minute (111 credits there) still leaves room for a second try.
 SPEAKER_CHECK_FLAT = 4
-SPEAKER_CHECK_PER_MIN = 8.0
+# 1.128.0: 6 per minute. Measured use is about 5 per minute (Prophet Ahmed chapter 1: 64 credits for 13.3 min); 8 tied up money
+# that was given back anyway. What is not used is still given back (_speaker_check_settle).
+SPEAKER_CHECK_PER_MIN = 6.0
 # The second listen (speech_second.py): Argon listens to the whole voice track once more. Priced at the December price too:
 # measured about $0.155 for 8.1 minutes (16k tokens in, 4.6k out), so 2 + 2 per minute (8.1 min: 19 credits). Returned if it cannot run.
 SPEECH_CHECK_FLAT = 2
@@ -2686,7 +2757,15 @@ def _run_analysis(job):
                                      "-acodec", "pcm_s16le", "-ar", str(SAMPLE_RATE), "-ac", "2", str(piece)])
             vocals_dst = wd / "vocals" / f"p{i:03d}.wav"
             bg_dst = wd / "bg" / f"p{i:03d}.wav"
-            if True:      # video and audio files alike: music, ambience and crowd reactions live in the background
+            if _silent_wav(piece):
+                # 1.128.1: a piece of pure digital silence (a film's quiet stretch) is not sent to the separator. The separator
+                # divides by the loudness of the piece, gets "not a number" for silence and failed twice (Ali's part 1, piece 56
+                # of 64), and the customer was told that part would have no background sound. Silence has no voices: the piece
+                # itself is the background.
+                shutil.copy(piece, bg_dst)
+                _silence_wav(b1 - b0, vocals_dst)
+                _ev(job, "separation", "ok", f"piece {i + 1}/{n}: silent, not separated")
+            elif True:      # video and audio files alike: music, ambience and crowd reactions live in the background
                 ok = False
                 slot.take()
                 try:
@@ -5346,10 +5425,15 @@ def dub_price(job, cfg=None):
     acting_ids = seed_acting.auto_ids(rows, FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, rows))      # None = every line (1.111.0); otherwise the shouted lines (1.119.0)
     acting_lines = lines if acting_ids is None else len(acting_ids)
     acting = seed_acting.line_price(acting_lines + int(math.ceil(acting_lines * ACT_RETAKE_SHARE)))     # 1.123.0: room for second takes
+    acting_base = seed_acting.line_price(acting_lines) if acting else 0
     due = voice + clones + merge + shorten + acting
     lip = lipsync_price(job, [r for r in rows if (r.get("arabic_text") or "").strip()], cfg)
     if lip:
         due += lip["credits"]
+    # 1.128.0: the reserves (second takes, shortening) are not needed to start. need_min is what the balance must cover;
+    # confirm() charges as much of the full price as the balance holds, and what the balance cannot hold is not charged.
+    reserves = shorten + max(0, acting - acting_base)
+    need_min = due - reserves
     already = int(job["paid"].get("fee", 0)) + int(job["paid"].get("analysis", 0))
     dur = float(job.get("duration") or 0)
     d = _speed_factor("dubbing") * dur + DUB_BASE_SEC
@@ -5362,7 +5446,8 @@ def dub_price(job, cfg=None):
         hi += lip["time_max"]
     return {
         "lines": lines, "chars": chars, "voice": voice, "clones": clones, "clone_each": clone_each,
-        "merge": merge, "shorten": shorten, "acting": acting, "due": due, "already_paid": already, "total": already + due,
+        "merge": merge, "shorten": shorten, "acting": acting, "acting_base": acting_base, "reserves": reserves, "need_min": need_min,
+        "due": due, "already_paid": already, "total": already + due,
         "lines_without_arabic": without, "chars_per_credit": cpc,
         "speakers_used": [{"id": k, "name": names.get(k, "?"), "lines": v} for k, v in used.items()],
         "time_min": lo, "time_max": hi,
@@ -5457,20 +5542,35 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
     bal = Hooks.get_credits(uid)
     if bal is None:
         return False, ("We could not verify your balance. Nothing was charged. Please retry.", 503)
-    if bal < price["due"] + mq["max_credits"]:
-        _ev(job, "dub_confirmed", "failed", f"not enough credits (need {price['due']}, have {bal})")
-        return False, (f"Not enough credits. Dubbing costs {price['due']} credits and you have {bal}. Use Buy to top up.", 402)
+    # 1.128.0: the balance has to cover the dubbing without its reserves (need_min). Before, it had to cover the reserves and the
+    # music repair maximum as well, so a customer who could pay the real price was blocked by money that is mostly given back.
+    # As much of the full price as the balance holds is charged; reserve that does not fit is simply not charged (the second
+    # takes and shortenings still happen; _acting_refund / _shorten_refund cap what is kept at what was charged). Music repairs
+    # are paid one by one while they are made, each only when the balance still covers it (unchanged).
+    need_min = int(price.get("need_min", price["due"]))
+    if bal < need_min:
+        _ev(job, "dub_confirmed", "failed", f"not enough credits (need {need_min}, have {bal})")
+        return False, (f"Not enough credits. Dubbing needs {need_min} credits and you have {bal}. Click your credits at the top of the page to top up.", 402)
+    charge_now = min(int(price["due"]), int(bal))
+    room_ = charge_now - need_min
+    acting_retake = max(0, int(price.get("acting") or 0) - int(price.get("acting_base") or 0))
+    acting_kept = int(price.get("acting_base") or 0) + min(acting_retake, room_)
+    room_ -= min(acting_retake, room_)
+    shorten_kept = min(int(price.get("shorten") or 0), room_)
+    if charge_now < price["due"]:
+        _ev(job, "reserve_reduced", "ok", f"balance {bal}: charged {charge_now} of {price['due']} (acting reserve {acting_kept} of "
+            f"{int(price.get('acting') or 0)}, shortening reserve {shorten_kept} of {int(price.get('shorten') or 0)}); the rest is not charged")
     with _lock_for(job["id"]):
         if job.get("status") != "editing":
             return False, ("This job has already been submitted.", 409)
-        if not _debit_ok(_charge(job, "dub", uid, price["due"], "long_dub_dub")):
+        if not _debit_ok(_charge(job, "dub", uid, charge_now, "long_dub_dub")):
             return False, ("Your payment could not be confirmed. Please retry.", 503)
-        job["paid"]["dub"] = price["due"]
+        job["paid"]["dub"] = charge_now
         job["music_budget"] = mq["max_credits"]
         job["music_expected_repairs"] = mq.get('repairs', 0)
         job["dub_plan"] = {"chars": price["chars"], "cpc": price["chars_per_credit"], "clone_each": price["clone_each"],
-                           "merge": price["merge"], "lines": price["lines"], "shorten": int(price.get("shorten") or 0),
-                           "acting": int(price.get("acting") or 0), "acting_per_line": seed_acting.settings()["per_line"],
+                           "merge": price["merge"], "lines": price["lines"], "shorten": shorten_kept,
+                           "acting": acting_kept, "acting_per_line": seed_acting.settings()["per_line"],
                            "acting_ids": seed_acting.auto_ids(read_segments(job), FAL_API_KEY, GEMINI_API_KEY, _shout_heard(job, read_segments(job))),      # None = every line
                            "shout_ids": sorted(set(_shout_heard(job, read_segments(job))) | {r_["segment_id"] for r_ in read_segments(job) if seed_acting.is_shout(r_)}),
                            "speakers": [s["id"] for s in price["speakers_used"]], "confirmed_at": _now(),
@@ -5485,13 +5585,15 @@ def confirm(job, uid, expected_due, room="", tracks=False, keep_music=True, musi
         job["stage"] = "queued"
         job["percent"] = 0
         job["message"] = "Waiting for your turn..."
+        job.pop("dub_failed", None)
     _save(job)
     _ev(job, "dub_confirmed", "ok",
         f"due={price['due']} (voice {price['voice']}, clones {price['clones']}, merge {price['merge']}"
         + (f", film-like acting {price['acting']}" if price.get("acting") else "")
         + (f", lip-sync {lip_plan['credits']} for {len(lip_plan['clips'])} clips / {lip_plan['seconds']}s at {lip_plan['per_sec']:g}/s" if lip_plan else "")
         + f") chars={price['chars']} lines={price['lines']} speakers={len(price['speakers_used'])}"
-        + (f" delivery={job['delivery_mode']}" if job.get("delivery_mode") else ""), price["due"])
+        + (f" delivery={job['delivery_mode']}" if job.get("delivery_mode") else "")
+        + (f" charged={charge_now} (balance held less than the reserves)" if charge_now < price["due"] else ""), charge_now)
     start_worker(job["id"])
     return True, None
 
@@ -7865,7 +7967,8 @@ def _run_dubbing(job):
 
 # Unfinished jobs nobody came back to are removed so they never pile up on
 # the disk. (Finished results are handled by the app's normal retention.)
-STALE_HOURS = {"uploading": 24, "estimated": 24, "failed": 24, "cancelled": 24,
+# 1.128.0: an estimate is kept 3 days (was 1): a customer who goes to buy credits and comes back the next day still finds it.
+STALE_HOURS = {"uploading": 24, "estimated": 72, "failed": 24, "cancelled": 24,
                "done": 24 * 35}
 # A project being reviewed ("editing") is handled separately in sweep_stale: after PARK_HOURS without
 # activity its video is taken off the server and only the text stays; after PROJECT_KEEP_DAYS it is removed.

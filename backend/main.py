@@ -4154,7 +4154,7 @@ async def transcribe(request: Request, file: UploadFile = File(...), speaker_cou
     bal = get_credits(uid)
     transcribe_cost = int(_get_pricing_config().get("transcribeCredits", 3))
     if bal is not None and bal < transcribe_cost:
-        return JSONResponse({"error": customer_message(f"Insufficient credits ({bal} left). Transcription costs {transcribe_cost} credits. Use âž• Buy to get a pack.")}, status_code=402)
+        return JSONResponse({"error": customer_message(f"Insufficient credits ({bal} left). Transcription costs {transcribe_cost} credits. Click your credits at the top of the page to buy credits.")}, status_code=402)
     job_id = str(uuid.uuid4())
     _job_started[job_id] = _time.time()
     _register_job_owner(job_id, uid)
@@ -4934,7 +4934,7 @@ def _check_short_payment(req, uid, quote):
     if balance is None:
         return JSONResponse({"error": "Your credit balance could not be checked. Please try again shortly."}, status_code=503)
     if balance < quote["required_balance"]:
-        return JSONResponse({"error": f"You need {quote['required_balance']} credits to start (you have {balance}). This action costs {quote['credits']} credits. Use âž• Buy to top up."}, status_code=402)
+        return JSONResponse({"error": f"You need {quote['required_balance']} credits to start (you have {balance}). This action costs {quote['credits']} credits. Click your credits at the top of the page to top up."}, status_code=402)
     return None
 
 
@@ -5001,7 +5001,7 @@ def generate(req: GenerateRequest, request: Request):
             return JSONResponse({"error": "Your credit balance could not be checked. Please try again shortly."}, status_code=503)
         min_reserve = int(_get_pricing_config().get("minReserve", 20))
         if bal < min_reserve:
-            return JSONResponse({"error": customer_message(f"You need at least {min_reserve} credits to start generating audio (you have {bal}). Use âž• Buy to top up.")}, status_code=402)
+            return JSONResponse({"error": customer_message(f"You need at least {min_reserve} credits to start generating audio (you have {bal}). Click your credits at the top of the page to top up.")}, status_code=402)
     _blk = _storage_block(uid, 0)
     if _blk is not None:
         return _blk          # storage full: delete finished files first (nothing is charged)
@@ -5126,7 +5126,7 @@ def _merge_video_run(req: MergeRequest, request: Request, price):
         return JSONResponse({"error": "We could not verify your balance. Nothing was charged."}, status_code=503)
     if price["max_total"] and bal < price["max_total"]:
         plural = "s" if merge_cost != 1 else ""
-        return JSONResponse({"error": f"Insufficient credits (merge costs {merge_cost} credit{plural}). Use âž• Buy."}, status_code=402)
+        return JSONResponse({"error": f"Insufficient credits (merge costs {merge_cost} credit{plural}). Click your credits at the top of the page to buy credits."}, status_code=402)
     _sv = find_job_video(req.job_id)
     _blk = _storage_block(uid, _sv.stat().st_size if _sv is not None else 0, OUTPUT_DIR / f"{req.job_id}_final_dubbed_video.mp4")
     if _blk is not None:
@@ -5558,7 +5558,7 @@ async def upload_custom_voice(request: Request, file: UploadFile = File(...), sp
     bal = get_credits(uid)
     if bal is not None and bal < clone_cost:
         plural = "s" if clone_cost != 1 else ""
-        return JSONResponse({"error": customer_message(f"Insufficient credits (creating a custom voice costs {clone_cost} credit{plural}). Use âž• Buy.")}, status_code=402)
+        return JSONResponse({"error": customer_message(f"Insufficient credits (creating a custom voice costs {clone_cost} credit{plural}). Click your credits at the top of the page to buy credits.")}, status_code=402)
     import uuid as _u
     tmp = OUTPUT_DIR / f"custom_upload_{_u.uuid4().hex}.bin"
     tmp.write_bytes(data)

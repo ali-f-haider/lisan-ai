@@ -139,7 +139,7 @@ class WiringTests(unittest.TestCase):
                     "req.acting = bool(quote and quote.get(\"acting\"))", "req.acting = bool(quote.get(\"acting\"))", "req.acting = False"):
             self.assertIn(key, main)
         ld = (ROOT / "longdub_service.py").read_text(encoding="utf-8")
-        for key in ("acting_futs, acting_pool = _start_acting(", "_acting_refund(job, uid, dub)", '"acting": int(price.get("acting") or 0)'):
+        for key in ("acting_futs, acting_pool = _start_acting(", "_acting_refund(job, uid, dub)", '"acting": acting_kept,'):
             self.assertIn(key, ld)
         ed = (ROOT / "longdub_edits.py").read_text(encoding="utf-8")
         self.assertIn("row['acting_seed'] = change['acting_seed']", ed)

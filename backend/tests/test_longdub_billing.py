@@ -17,7 +17,7 @@ import test_shortdub_upgrade as short
 import longdub_billing as lb
 import credit_billing as cb
 
-HELPERS = ['_ops', '_refunded_of', '_paid_key', '_sync_paid', '_charge', '_refund', '_remaining', '_music_slots', '_fail']
+HELPERS = ['_ops', '_refunded_of', '_paid_key', '_sync_paid', '_charge', '_refund', '_remaining', '_music_slots', '_fail', '_back_to_review']
 
 
 class Ledger:
