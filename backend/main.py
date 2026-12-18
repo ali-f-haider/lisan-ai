@@ -6542,7 +6542,17 @@ def _public_limits():
         "short_max_mb": MAX_UPLOAD_MB, "short_trim_max_mb": MAX_TRIM_UPLOAD_MB,
         "long_min_sec": int(longdub_service.MIN_SEC), "long_max_min": int(longdub_service.speaker_vote_live.ENGINE_MAX_MIN),
         "long_max_upload_mb": longdub_service.MAX_UPLOAD_BYTES // 1048576,
+        # 1.129.1: lip-sync is shown as "Alpha" while it runs on Wan 3.0; with Eleven Lipsync chosen in admin the badge and the
+        # alpha notes go away (mode_switch.js reads this), and they come back when the admin switches back.
+        "lipsync_alpha": _lipsync_alpha(),
     }
+
+
+def _lipsync_alpha():
+    try:
+        return (_get_pricing_config() or {}).get("lipsyncProvider") != "eleven"
+    except Exception:
+        return True
 
 
 @app.get("/api/limits")

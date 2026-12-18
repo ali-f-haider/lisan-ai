@@ -62,7 +62,25 @@
       tab("short", "/app", "⚡", l === "ar" ? "دبلجة قصيرة" : "Short dub", shortCaption(l)) +
       tab("full", "/dub-long", "🎞️", l === "ar" ? "دبلجة طويلة" : "Long dub", fullCaption(l)) +
       tab("text", "/text-voice", "📝", l === "ar" ? "من نص" : "From text", l === "ar" ? "نص إلى صوت عربي" : "Script to Arabic voice") +
-      tab("lipsync", "/lipsync", "👄", l === "ar" ? "مزامنة الشفاه فقط" : "Lip-sync only", l === "ar" ? "فيديوك + صوتك المدبلج" : "Your video + your dubbed audio", "ALPHA");
+      tab("lipsync", "/lipsync", "👄", l === "ar" ? "مزامنة الشفاه فقط" : "Lip-sync only", l === "ar" ? "فيديوك + صوتك المدبلج" : "Your video + your dubbed audio", window.__lipAlpha === false ? "" : "ALPHA");
+  }
+
+  // 1.129.1: the "Alpha" marks of lip-sync follow the admin's engine (/api/limits lipsync_alpha): hidden with Eleven Lipsync,
+  // shown again with Wan 3.0. One class on <html> hides every badge and alpha note on the page; the notes are also emptied
+  // because some pages show them inside a "?" bubble.
+  function applyLipAlpha() {
+    try {
+      if (!document.getElementById("lipAlphaCss")) {
+        var st = document.createElement("style"); st.id = "lipAlphaCss";
+        st.textContent = ".no-lip-alpha .alpha-badge,.no-lip-alpha .ms-alpha,.no-lip-alpha #lipsyncAlphaChoiceNote,.no-lip-alpha #lipsyncAlphaNote,.no-lip-alpha #alphaNote{display:none!important}";
+        document.head.appendChild(st);
+      }
+      var off = window.__lipAlpha === false;
+      document.documentElement.classList.toggle("no-lip-alpha", off);
+      if (off) ["lipsyncAlphaChoiceNote", "lipsyncAlphaNote", "alphaNote"].forEach(function (id) {
+        var e = document.getElementById(id); if (e) e.innerHTML = "";
+      });
+    } catch (e) {}
   }
 
   render();
@@ -70,11 +88,17 @@
   try {
     fetch("/api/limits", { cache: "no-cache" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { if (j && typeof j === "object") { limits = j; render(); } })
+      .then(function (j) {
+        if (j && typeof j === "object") {
+          limits = j;
+          if (typeof j.lipsync_alpha === "boolean") window.__lipAlpha = j.lipsync_alpha;
+          render(); applyLipAlpha();
+        }
+      })
       .catch(function () {});
   } catch (e) {}
 
   try {
-    new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    new MutationObserver(function () { render(); setTimeout(applyLipAlpha, 0); }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
   } catch (e) {}
 })();

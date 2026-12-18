@@ -5585,7 +5585,7 @@ window.cleanOldClones = function () {
         ["Message", "الرسالة"],
         ["Send Message", "إرسال الرسالة"],
         // Step 7: Lip-Sync (VEED Lip Sync 2.0 via fal.ai)
-        ["Step 7: Lip-Sync (Alpha)", "الخطوة 7: مزامنة الشفاه (ألفا)"],
+        ["Step 7: Lip-Sync", "الخطوة 7: مزامنة الشفاه"],
         ["🎭 Lip-Sync Video", "🎭 مزامنة الشفاه"]
     ];
     // Any note/paragraph whose text is broken up by inline tags (<strong>,
@@ -6002,7 +6002,8 @@ window.cleanOldClones = function () {
             // bypasses the R-array fragment-replace path entirely.
             Object.keys(BANNERS).forEach(function (id) {
                 var el = document.getElementById(id);
-                if (el) el.innerHTML = BANNERS[id][lang === "ar" ? "ar" : "en"];
+                // 1.129.1: no alpha note while lip-sync runs on Eleven Lipsync (see mode_switch.js)
+                if (el) el.innerHTML = (window.__lipAlpha === false && /Alpha/.test(id)) ? "" : BANNERS[id][lang === "ar" ? "ar" : "en"];
             });
             // Table headers, dropdown option labels and the "credits" word
             // next to the balance (see TABLE_TXT above) -- plain text, no
@@ -7310,7 +7311,7 @@ window.cleanOldClones = function () {
         { id: "speakerVoicesSection", label: "4 · Speaker Voices", ar: "٤ · أصوات المتحدثين" },
         { id: "generateSection", label: "5 · Generate Audio", ar: "٥ · توليد الصوت" },
         { id: "resultSection", label: "6 · Final Result", ar: "٦ · النتيجة النهائية" },
-        { id: "lipsyncSection", label: "7 · Lip-Sync (Alpha)", ar: "٧ · مزامنة الشفاه (ألفا)" }
+        { id: "lipsyncSection", label: "7 · Lip-Sync", ar: "٧ · مزامنة الشفاه" }
     ];
     function navAr() { return window.currentLang === "ar" || (window.currentLang === undefined && document.documentElement.lang === "ar"); }
 

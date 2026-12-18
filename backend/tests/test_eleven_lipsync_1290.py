@@ -78,3 +78,15 @@ class Choice(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AlphaBadge(unittest.TestCase):
+    """1.129.1: the Alpha marks follow the engine: hidden with Eleven Lipsync, back with Wan 3.0."""
+    def test_flag_and_wiring(self):
+        src = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('"lipsync_alpha": _lipsync_alpha(),', src)
+        self.assertIn('return (_get_pricing_config() or {}).get("lipsyncProvider") != "eleven"', src)
+        ms = (ROOT / "mode_switch.js").read_text(encoding="utf-8")
+        self.assertIn('window.__lipAlpha = j.lipsync_alpha', ms)
+        self.assertIn('.no-lip-alpha .alpha-badge', ms)
+        self.assertIn('window.__lipAlpha === false && /Alpha/.test(id)', (ROOT / "app.js").read_text(encoding="utf-8"))
