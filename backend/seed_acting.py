@@ -310,6 +310,20 @@ def voice_sample(synth, out_path):
 
 # ------------------------------------------------------------------ one take
 
+# 1.131.0: since about 18 Dec 2026 the service accepts a second clip only as the voice of a second speaker who speaks: the
+# original line given as an acting example ("@Audio2") is refused with "The prompt does not refer to all of the uploaded reference
+# audio" whatever the wording (tested: 9 wordings, all refused; one clip accepted). Ali compared two ways on four of Mohammad's
+# lines (one clip with the voice + the original line; the voice alone) and chose the voice alone. So by default only the
+# speaker's own voice from the film is sent (SEED_ACT_PERF=1 brings the acting example back, if the service accepts it again).
+PERFORMANCE_REF = os.environ.get("SEED_ACT_PERF", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def voice_prompt_for(text):
+    """The instruction when only the voice is sent (the wording Ali chose in the test of 18 Dec 2026)."""
+    return ("Speaker 1 uses the voice of @Audio1 (keep exactly this voice). Speaker 1 speaks Modern Standard Arabic, at a natural "
+            "pace, and says exactly: «" + clean_text(text) + "» No music, no sound effects.")
+
+
 def prompt_for(text, feeling=""):
     """Sample 1 = the voice (the speaker's own voice from the film since 1.120.0, Lisan's voice when there is too little of it),
     sample 2 = the acting (the original line); the words in «» exactly."""
@@ -325,7 +339,7 @@ def _fal_take(fal_key, voice_path, perf_path, prompt):
     try:
         import fal_client
         client = fal_client.SyncClient(key=fal_key)
-        urls = [client.upload_file(str(voice_path)), client.upload_file(str(perf_path))]
+        urls = [client.upload_file(str(voice_path))] + ([client.upload_file(str(perf_path))] if perf_path else [])
         handle = client.submit(MODEL, arguments={"prompt": prompt, "audio_urls": urls, "output_format": "wav"})
         t0 = time.time()
         while True:
@@ -418,10 +432,13 @@ def take(job_id, text, voice_path, perf_path, out_path, fal_key, gemini_key, fee
     call = call or _fal_take
     check = check or _gemini_check
     out = {"ok": False, "status": "skipped", "detail": "", "seconds": 0.0, "usd": 0.0, "path": None}
-    if not (clean_text(text) and voice_path and perf_path and ready(fal_key, gemini_key)):
+    if not (clean_text(text) and voice_path and (perf_path or not PERFORMANCE_REF) and ready(fal_key, gemini_key)):
         out["detail"] = "no text, sample or key"
         return out
-    prompt = prompt_for(text, feeling)
+    if PERFORMANCE_REF:
+        prompt = prompt_for(text, feeling)
+    else:                       # 1.131.0: the voice alone (see PERFORMANCE_REF)
+        prompt, perf_path = voice_prompt_for(text), None
     best = None          # (severity, file, problem) of the mildest failed take (keep_last)
     for attempt in range(TRIES):
         if on_try is not None:          # 1.124.0: the progress shows which try is running

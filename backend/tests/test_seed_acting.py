@@ -150,7 +150,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("regenerateLine(i, ab, true)", app)
         self.assertIn("better_acting: !!betterActing", app)
         page = (ROOT / "dub_long.html").read_text(encoding="utf-8")
-        self.assertIn("أداء تمثيلي كالأصل", page)
+        self.assertIn("صوت المتحدث نفسه", page)      # 1.131.0: the row is named after what it gives
         admin = (ROOT / "admin.html").read_text(encoding="utf-8")
         self.assertIn('id="saOn" onchange="saSave()"', admin)
         for f in ("dub_long.html", "app.js", "dub_long_edit.js", "help.html"):

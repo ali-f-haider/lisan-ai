@@ -6672,7 +6672,8 @@ def _submit_acting(job, dub, r, text, pool, d, stretch=None, tag="take"):
             dub.setdefault("acting", {})[sid] = "no sample"
             return None
         slot = float(r["end"]) - float(r["start"])
-        if stretch and stretch > 1.02:
+        # 1.131.0: the original line is no longer sent (seed_acting.PERFORMANCE_REF), so a slowed copy of it means nothing
+        if stretch and stretch > 1.02 and seed_acting.PERFORMANCE_REF:
             slow_ = Path(perf).with_name(Path(perf).stem + f"_slow_{tag}.mp3")
             ffmpeg_utils.run_ffmpeg(["ffmpeg", "-y", "-loglevel", "error", "-i", str(perf), "-af",
                                      f"atempo={1.0 / min(stretch, ACT_STRETCH_MAX):.4f}", "-ac", "1", "-ar", "44100", "-b:a", "128k", str(slow_)])
@@ -6726,6 +6727,19 @@ def _finish_acting(job, dub, rows, pend, pool, loud_ref, d):
             if place(sid, pend[sid].get("fut"), k):
                 long_.append(sid)
         _save(job)
+        import seed_acting
+        if long_ and not seed_acting.PERFORMANCE_REF:
+            # 1.131.0: without the original line there is no slowed original to act to; a second take would be the same request
+            # again (and count twice in the price), so a take that is too long goes straight to the last resort
+            for sid in long_:
+                meta = _acting_last_resort(dub, sid, dub["lines"][sid], pend[sid]["slot"], pend[sid]["room"], loud_ref, d,
+                                           float(by_id[sid]["start"]))
+                if (dub.get("acting") or {}).get(sid) == "seed":
+                    for k_ in ("start", "seg", "chars", "pace", "voice_text"):
+                        if k_ in dub["lines"][sid]:
+                            meta[k_] = dub["lines"][sid][k_]
+                    dub["lines"][sid] = meta
+            long_ = []
         if long_:          # a second take for each, all at the same time, to a slowed original
             again = {}
             for sid in long_:

@@ -35,6 +35,7 @@ class Meaning(unittest.TestCase):
             self.assertTrue(res["ok"]); self.assertEqual(res["detail"], "[vowel] b")
 
 
+@patch.object(seed_acting, "PERFORMANCE_REF", True)      # 1.131.0: the path with the acting example, kept behind a switch
 class Submit(unittest.TestCase):
     def test_final_wording_and_stretch(self):
         with tempfile.TemporaryDirectory() as d:
@@ -53,6 +54,7 @@ class Submit(unittest.TestCase):
             self.assertEqual(dub["acting_stretched"]["x"], 1.5)
 
 
+@patch.object(seed_acting, "PERFORMANCE_REF", True)      # 1.131.0: the path with the acting example, kept behind a switch
 class Finish(unittest.TestCase):
     def test_places_in_order_and_retakes_long_ones(self):
         with tempfile.TemporaryDirectory() as d:
