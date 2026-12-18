@@ -268,3 +268,13 @@ html[dir="rtl"] .lc-foot .ld-waqf.lc-chip { padding: 2px 11px 2px 4px !important
 .ld-advice.good { border-color: rgba(5, 150, 105, .4); background: rgba(5, 150, 105, .06); color: var(--success, #059669); }
 .ld-fixes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ld-fixes .ld-fix { font-size: 12.5px; padding: 5px 10px; }
+
+/* 1.130.0: the two text boxes of every line (original and Arabic) get a warm background of their own, so on the long dub
+   review page and the correction page the eye finds the text among the buttons and chips. Light mode: sand; dark mode:
+   brown. The Arabic box is a shade warmer than the original. Focus and "missing" borders keep their usual colours. */
+:root { --ld-en-bg: #f7efe3; --ld-ar-bg: #fcf3e4; --ld-text-border: #e2ccad; }
+body.dark { --ld-en-bg: #2b2119; --ld-ar-bg: #38291c; --ld-text-border: #5c4431; }
+.ld-seg textarea.en { background: var(--ld-en-bg); border-color: var(--ld-text-border); }
+.ld-seg textarea.ar { background: var(--ld-ar-bg); border-color: var(--ld-text-border); }
+.ld-seg textarea.en:focus, .ld-seg textarea.ar:focus { border-color: var(--accent); }
+.ld-seg textarea.en.missing, .ld-seg textarea.ar.missing { border-color: var(--error); }
