@@ -570,19 +570,23 @@ def compute(ctx, days=30):
     # with no provider recorded predates the 2026-11-16 Topview switch, when
     # Alibaba direct was the only provider, so it's counted as Alibaba.
     lip_spends = [r for r in spends if r.get("action") == "lipsync"]
-    tv_jobs = {r.get("job_id") for r in lip_runs if r.get("provider") == "topview"}
-    wan3_runs = [r for r in lip_runs if r.get("provider") != "topview"]
+    tv_jobs = {r.get("job_id") for r in lip_runs if r.get("provider") in ("topview", "eleven")}
+    wan3_runs = [r for r in lip_runs if r.get("provider") not in ("topview", "eleven")]
+    # 1.129.0: Eleven Lipsync runs carry their own cost estimate (charged_usd from the seconds synced)
+    el_usd = round(sum(float(r.get("charged_usd") or 0) for r in lip_runs if r.get("provider") == "eleven" and r.get("status") == "succeeded"), 2)
+    el_runs = sum(1 for r in lip_runs if r.get("provider") == "eleven" and r.get("status") == "succeeded")
     wan3_spends = [s for s in lip_spends if (s.get("job_id") or "") not in tv_jobs]
     lip_est = alibaba_cost.estimate(wan3_spends, wan3_runs, lip_rate,
                                     start_day=ps, end_day=pe, today=now.strftime("%Y-%m-%d"))
     tv_runs = [r for r in lip_runs if r.get("provider") == "topview"]
     tv_est = topview_cost.estimate(tv_runs, start_day=ps, end_day=pe)
     cost_inputs = {
-        "lipsync_usd": round(lip_est["estimated_usd"] + tv_est["estimated_usd"], 2),
+        "lipsync_usd": round(lip_est["estimated_usd"] + tv_est["estimated_usd"] + el_usd, 2),
         "lipsync_usd_alibaba": lip_est["estimated_usd"],
         "lipsync_usd_topview": tv_est["estimated_usd"],
+        "lipsync_usd_eleven": el_usd,
         "lipsync_usd_without_promo": lip_est["usd_without_promo"],
-        "lipsync_runs": lip_est["runs"] + tv_est["runs"],
+        "lipsync_runs": lip_est["runs"] + tv_est["runs"] + el_runs,
         "lipsync_runs_assumed": lip_est["runs_assumed"] + tv_est["runs_assumed"],
         "voice_chars": round(action_credits_p.get("generate", 0) * cpc + ld_voice_credits * iw_cpc),
         "lipsync_seconds": round(action_credits_p.get("lipsync", 0) / lip_rate, 1),

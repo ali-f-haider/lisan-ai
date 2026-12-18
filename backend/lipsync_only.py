@@ -403,6 +403,8 @@ def start(job_id):
 def _provider():
     import config
     p = (ld.Hooks.pricing() or {}).get("lipsync_provider") or ""
+    if p == "eleven" and config.ELEVENLABS_API_KEY:      # 1.129.0
+        return "eleven"
     if p == "topview" and config.TOPVIEW_API_KEY:
         return "topview"
     return "wan3"
@@ -413,7 +415,11 @@ def available():
     try:
         import config
         import r2_backup
-        if not config.LIPSYNC_ENABLED or config.LIPSYNC_TEST_MODE or not r2_backup._enabled():
+        if not config.LIPSYNC_ENABLED or config.LIPSYNC_TEST_MODE:
+            return False
+        if _provider() == "eleven":          # 1.129.0: Eleven Lipsync takes the files directly (no R2 staging)
+            return True
+        if not r2_backup._enabled():
             return False
         return bool((config.DASHSCOPE_API_KEY and config.DASHSCOPE_WORKSPACE_ID) or config.TOPVIEW_API_KEY)
     except Exception:

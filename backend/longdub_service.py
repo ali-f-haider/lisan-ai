@@ -4714,16 +4714,31 @@ _STD_FPS = [Fraction(24000, 1001), Fraction(24), Fraction(25), Fraction(30000, 1
             Fraction(50), Fraction(60000, 1001), Fraction(60)]
 
 
+def lip_provider():
+    """1.129.0: the long dub's lip-sync engine. "eleven" when the admin chose Eleven Lipsync and its key is set; otherwise Wan 3.0
+    at Alibaba directly, as before (the long dub never used Topview)."""
+    try:
+        import config
+        if (Hooks.pricing() or {}).get("lipsync_provider") == "eleven" and config.ELEVENLABS_API_KEY:
+            return "eleven"
+    except Exception:
+        pass
+    return "wan3"
+
+
 def lipsync_available():
     """True when everything the lip-sync engine needs is configured: switched
-    on, not in test mode, Alibaba key + workspace, and the R2 storage the
+    on, not in test mode, and the chosen engine's keys -- Eleven Lipsync: its key
+    (files go up directly); Wan 3.0: Alibaba key + workspace and the R2 storage the
     clips are staged in."""
     try:
         import config
         import r2_backup
-        return bool(config.LIPSYNC_ENABLED and config.LIPSYNC_LONG_ENABLED and not config.LIPSYNC_TEST_MODE
-                    and config.DASHSCOPE_API_KEY and config.DASHSCOPE_WORKSPACE_ID
-                    and r2_backup._enabled())
+        if not (config.LIPSYNC_ENABLED and config.LIPSYNC_LONG_ENABLED and not config.LIPSYNC_TEST_MODE):
+            return False
+        if lip_provider() == "eleven":
+            return True
+        return bool(config.DASHSCOPE_API_KEY and config.DASHSCOPE_WORKSPACE_ID and r2_backup._enabled())
     except Exception:
         return False
 
@@ -5078,7 +5093,8 @@ def _brief_media(path):
 def _engine_clip(job, src, dub_full, f0, f1, fps, w, h, work, tag, res=None, provider=None):
     """Lip-sync one clip. Returns (task_id, None) on success, (task_id, error)
     on failure. Runs in a worker thread and never touches the job dict.
-    provider: None / "wan3" = Alibaba directly (the long dub), "topview" = the same Wan 3.0 through Topview (lip-sync only, 1.115.0)."""
+    provider: None / "wan3" = Alibaba directly (the long dub), "topview" = the same Wan 3.0 through Topview (lip-sync only, 1.115.0),
+    "eleven" = Eleven Lipsync (1.129.0)."""
     import lipsync_service
     from config import DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID, DASHSCOPE_REGION
     t0 = float(f0 / fps)
@@ -5115,7 +5131,10 @@ def _engine_clip(job, src, dub_full, f0, f1, fps, w, h, work, tag, res=None, pro
                 time.sleep(wait)
             try:
                 with _LIPSYNC_SLOTS:
-                    if provider == "topview":
+                    if provider == "eleven":          # 1.129.0: Eleven Lipsync (no public staging needed)
+                        from config import ELEVENLABS_API_KEY
+                        lipsync_service._elevenlabs_lipsync(inp, aud, ELEVENLABS_API_KEY, raw, prog, job["id"], res)
+                    elif provider == "topview":
                         from config import TOPVIEW_API_KEY
                         lipsync_service._topview_wan3_lipsync(inp, aud, TOPVIEW_API_KEY, raw, prog, job["id"], res)
                     else:
@@ -5219,7 +5238,7 @@ def _run_lipsync(job, dub_full, kept, total, d):
             return {"k": k, "status": "skipped", "why": "no dubbed speech was left in this stretch", "task": None, "secs": 0}
         j = [i for i, p in enumerate(pieces) if p[3] == k][0]
         t_start = time.time()
-        task, err = _engine_clip(job, src, dub_full, f0, f1, fps, iw, ih, ldir, f"k{k:03d}", res)
+        task, err = _engine_clip(job, src, dub_full, f0, f1, fps, iw, ih, ldir, f"k{k:03d}", res, provider=lip_provider())
         if err is None:
             try:
                 _encode_engine_output(ldir / f"k{k:03d}_raw.mp4", f0, f1, fps, w, h, pfile(j), LIPSYNC_FIX.get(k + 1))

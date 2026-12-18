@@ -5336,7 +5336,7 @@ def lipsync(req: LipSyncRequest, request: Request):
                     try:
                         # Admin-configurable (Lip-sync tab): "wan3" (direct Alibaba, the default) or "topview".
                         _lip_provider_cfg = _get_pricing_config().get("lipsyncProvider")
-                        _lip_provider = _lip_provider_cfg if _lip_provider_cfg in ("topview", "wan3") else "wan3"
+                        _lip_provider = _lip_provider_cfg if _lip_provider_cfg in ("topview", "wan3", "eleven") else "wan3"
                         lipsync_service.lipsync_worker(req.job_id, _lip_provider, "lipsync-2", ELEVENLABS_API_KEY, "", FAL_API_KEY,
                             DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID, DASHSCOPE_REGION, resolution, watermark, TOPVIEW_API_KEY,
                             ai_label=label)
@@ -6018,7 +6018,7 @@ def _ld_pricing():
         "lipsync_per_sec": _num(cfg.get("lipsyncCreditsPerSec"), 40),
         "lipsync_max_min": _num(cfg.get("longDubLipsyncMaxMin"), 3),
         # the admin's lip-sync provider (Lip-Sync tab): lip-sync only uses it for its clips (1.115.0)
-        "lipsync_provider": cfg.get("lipsyncProvider") if cfg.get("lipsyncProvider") in ("topview", "wan3") else "wan3",
+        "lipsync_provider": cfg.get("lipsyncProvider") if cfg.get("lipsyncProvider") in ("topview", "wan3", "eleven") else "wan3",
         # music repair (music_fill.py): credits per hole in the kept music that the AI model fills; only holes really filled are charged
         "music_fill_credits": int(_num(cfg.get("musicFillCredits"), os.environ.get("MUSIC_FILL_CREDITS", 10) or 10)),
     }
@@ -8632,7 +8632,7 @@ def _save_pricing_config(config):
             "chars_per_credit": config.get("charsPerCredit", 60),
             "clone_credits": config.get("cloneCredits", 5),
             "lipsync_credits_per_sec": config.get("lipsyncCreditsPerSec", 10),
-            "lipsync_provider": config.get("lipsyncProvider") if config.get("lipsyncProvider") in ("topview", "wan3") else "wan3",
+            "lipsync_provider": config.get("lipsyncProvider") if config.get("lipsyncProvider") in ("topview", "wan3", "eleven") else "wan3",
             "ga_measurement_id": _clean_ga,
             "packs": config.get("packs", []),
             "subscription_name": config.get("subscriptionName", "Pro Monthly"),
@@ -8890,7 +8890,10 @@ def _get_lipsync_spend_this_month():
     # only be Alibaba (it was the only provider then).
     topview_runs = [r for r in runs if r.get("provider") == "topview"]
     topview_jobs = {r.get("job_id") for r in topview_runs}
-    wan3_runs = [r for r in runs if r.get("provider") != "topview"]
+    # 1.129.0: Eleven Lipsync runs are counted on their own (their recorded charged_usd), never as Alibaba
+    eleven_runs = [r for r in runs if r.get("provider") == "eleven"]
+    topview_jobs = topview_jobs | {r.get("job_id") for r in eleven_runs}
+    wan3_runs = [r for r in runs if r.get("provider") not in ("topview", "eleven")]
     # A charge with no matching run at all (rare: the row insert itself
     # failed) is assumed Alibaba by alibaba_cost.py's own fallback -- keep
     # that assumption, just don't let it double-count a charge that really
@@ -8903,7 +8906,9 @@ def _get_lipsync_spend_this_month():
 
     tv_est = topview_cost.estimate(topview_runs)
     est["topview"] = tv_est          # {estimated_usd, runs, runs_from_charges, runs_assumed, assumed_usd}
-    est["combined_usd"] = round(est["estimated_usd"] + tv_est["estimated_usd"], 2)
+    eleven_usd = round(sum(float(r.get("charged_usd") or 0) for r in eleven_runs if r.get("status") == "succeeded"), 2)
+    est["eleven"] = {"estimated_usd": eleven_usd, "runs": sum(1 for r in eleven_runs if r.get("status") == "succeeded")}
+    est["combined_usd"] = round(est["estimated_usd"] + tv_est["estimated_usd"] + eleven_usd, 2)
     return est
 
 

@@ -29,11 +29,6 @@ from media_paths import find_job_video, job_background_audio, job_reference_imag
 # One shared pool: the SAME client/headers for create AND poll
 http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=30, read=900))
 
-ELEVEN_LIPSYNC_ENDPOINTS = [
-    "https://api.elevenlabs.io/v1/lip-sync",
-    "https://api.elevenlabs.io/v1/lip-sync/create",
-    "https://api.elevenlabs.io/v1/lipsync",
-]
 
 
 def _curl_post_multipart(url, api_key, video_path, audio_path):
@@ -86,52 +81,84 @@ def _synclabs_get(gen_id, sync_key):
     return None, last_status
 
 
-def _elevenlabs_lipsync(upload_path: Path, audio_path: Path, eleven_key: str, raw_video: Path, progress: dict):
-    progress["message"] = f"Uploading ({upload_path.stat().st_size // 1024 // 1024}MB)..."
-    resp_status, resp_text, used_url = 0, "", None
-    for url in ELEVEN_LIPSYNC_ENDPOINTS:
-        resp_status, resp_text = _curl_post_multipart(url, eleven_key, upload_path, audio_path)
-        used_url = url
-        if resp_status == 200:
-            break
-        if resp_status == 404:
-            continue
-        break
-    if resp_status != 200:
-        if resp_status == 404:
-            raise Exception("Lip-sync returned 404 on all known endpoints: this provider isn't enabled for this account/plan. Use another provider.")
-        raise Exception(f"Lip-sync create HTTP {resp_status}: {resp_text[:500]}")
+ELEVEN_LIPSYNC_URL = "https://api.elevenlabs.io/v1/lipsync"
+ELEVEN_LIPSYNC_MODEL = "eleven_lipsync_v1"
+# 1.129.0: ElevenLabs bills about 300 of its credits per second of source video up to 1080p (measured 17 Dec 2026: 13,612 credits
+# asked for 45 s, about 6,000 used for 19.8 s), 1.5x in 4K; about $3.30 a minute (ELEVEN_LIPSYNC_USD_PER_SEC overrides). Only
+# used to estimate a run's cost on the admin pages; the customer's price is the admin's lip-sync price per second.
+try:
+    ELEVEN_LIPSYNC_USD_PER_SEC = float(os.environ.get("ELEVEN_LIPSYNC_USD_PER_SEC") or 0.055)
+except ValueError:
+    ELEVEN_LIPSYNC_USD_PER_SEC = 0.055
 
-    created = json.loads(resp_text)
-    job_lsid = created.get("id") or created.get("lip_sync_id")
-    if not job_lsid:
-        raise Exception(f"Create failed: {resp_text[:400]}")
 
+def _elevenlabs_lipsync(upload_path: Path, audio_path: Path, eleven_key: str, raw_video: Path, progress: dict, job_id: str = "",
+                        resolution=None):
+    """1.129.0: Eleven Lipsync (released 17 Dec 2026; docs: elevenlabs.io/docs/eleven-api/guides/cookbooks/lipsync). The video and
+    the dubbed audio go up in one request (no public URLs needed), the job is polled until it is done, and the synced MP4 is
+    saved as raw_video. Only the people speaking on screen get new mouth movements; the result has the source's resolution.
+    The audio must not be longer than the video (up to 1 s more is cut by the provider). Raises on failure; failed jobs are
+    not billed by the provider. The key needs the Lipsync permission (Write)."""
+    if not eleven_key:
+        raise UserError(_LS_DOWN)
+    progress["message"] = "Preparing your files for lip-sync..."
+    progress["percent"] = 15
+    fields = {
+        "model_id": ELEVEN_LIPSYNC_MODEL,
+        "video_file": (Path(upload_path).name or "video.mp4", Path(upload_path).read_bytes(), "video/mp4"),
+        "audio_file": (Path(audio_path).name or "audio.mp3", Path(audio_path).read_bytes(),
+                       "audio/wav" if str(audio_path).lower().endswith(".wav") else "audio/mpeg"),
+    }
+    resp = http.request("POST", ELEVEN_LIPSYNC_URL, headers={"xi-api-key": eleven_key}, fields=fields, encode_multipart=True)
+    body = resp.data.decode(errors="ignore")
+    if resp.status not in (200, 201, 202):
+        # the same wording the long dub's retry rule looks for (it repeats 429/5xx before a task exists)
+        raise Exception(f"Lip-sync create HTTP {resp.status}: {body[:500]}")
+    created = json.loads(body)
+    lid = created.get("lipsync_id") or created.get("id")
+    if not lid:
+        raise Exception(f"Create failed: {body[:400]}")
+    progress["generation_id"] = lid
     progress["percent"] = 20
-    progress["generation_id"] = job_lsid
-    video_url = None
-    for _ in range(240):
-        time.sleep(5)
-        cmd = ["curl", "-s", "-S", "-H", f"xi-api-key: {eleven_key}", f"{used_url.rstrip('/')}/{job_lsid}"]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if r.returncode != 0:
-            continue
+    progress["resolution"] = resolution
+    if job_id:
+        _record_lipsync_run(job_id, lid, None, resolution, 0, provider="eleven", model=ELEVEN_LIPSYNC_MODEL)
+    url_out, st = None, {}
+    for _ in range(360):        # up to about 60 minutes at 10 s (the docs: poll every 10-30 s; "several times the video's duration")
+        time.sleep(10)
         try:
-            st = json.loads(r.stdout)
+            r = http.request("GET", f"{ELEVEN_LIPSYNC_URL}/{lid}", headers={"xi-api-key": eleven_key})
+            if r.status != 200:
+                continue
+            st = json.loads(r.data.decode(errors="ignore"))
         except Exception:
             continue
         status = str(st.get("status") or "").lower()
-        progress["message"] = f"Lip-sync: {status}"
-        if status in ("completed", "succeeded", "success"):
-            video_url = st.get("video_url") or st.get("download_url") or st.get("output_url") or st.get("url")
+        if status in ("preparing", "queued", "processing"):
+            progress["message"] = "Lip-sync is in progress. This can take a few minutes, so please keep this page open."
+            progress["percent"] = min(85, int(progress.get("percent") or 20) + 2)
+        if status == "completed":
+            url_out = ((st.get("outputs") or {}).get("synced_video"))
             break
-        if status in ("failed", "error", "rejected"):
-            raise Exception(f"Failed: {json.dumps(st)[:400]}")
-    if video_url is None:
-        raise Exception("Timed out (~20 min).")
+        if status == "failed":
+            err = st.get("error") or {}
+            if job_id:
+                _update_lipsync_run(lid, "failed", json.dumps(err)[:500])
+            raise Exception(f"Job failed: {json.dumps(err)[:400]}")
+    if not url_out:
+        if job_id:
+            _update_lipsync_run(lid, "timed_out", "No result after ~60 minutes")
+        raise Exception(f"Timed out (~60 min). Lipsync ID: {lid}")
+    if job_id:
+        try:
+            secs = float(st.get("duration_s") or 0)
+            factor = 1.5 if str(resolution or "").upper() in ("4K", "2160P") else 1.0
+            _update_lipsync_run(lid, "succeeded", charged_usd=round(secs * ELEVEN_LIPSYNC_USD_PER_SEC * factor, 4) if secs else None)
+        except Exception:
+            pass
     progress["message"] = "Getting your video ready..."
-    cmd = ["curl", "-s", "-S", "-L", "-o", str(raw_video), video_url]
-    subprocess.run(cmd, check=True, timeout=600)
+    with urllib.request.urlopen(url_out, timeout=600) as r:
+        raw_video.write_bytes(r.read())
 
 
 def _synclabs_lipsync(upload_path: Path, audio_path: Path, sync_key: str, model: str, raw_video: Path, progress: dict, job_id: str):
@@ -339,7 +366,7 @@ def _wan3_resolution_tier(video_path: Path) -> str:
 # lets the admin cost estimate (see alibaba_cost.py / topview_cost.py) know
 # which biller a row belongs to instead of assuming every row is Alibaba.
 # Needs its own column: alter table lipsync_runs add column if not exists provider text;
-def _record_lipsync_run(job_id, task_id, seed, resolution, ref_image_count, provider="wan3"):
+def _record_lipsync_run(job_id, task_id, seed, resolution, ref_image_count, provider="wan3", model=None):
     supabase_url = os.environ.get("SUPABASE_URL", "")
     service_key = os.environ.get("SUPABASE_SERVICE_KEY", "")
     if not supabase_url or not service_key:
@@ -349,7 +376,7 @@ def _record_lipsync_run(job_id, task_id, seed, resolution, ref_image_count, prov
             "job_id": job_id,
             "task_id": task_id,
             "seed": seed,
-            "model": WAN3_MODEL,
+            "model": model or WAN3_MODEL,
             "app_version": APP_VERSION,
             "resolution": resolution,
             "reference_images": ref_image_count,
@@ -810,9 +837,9 @@ def lipsync_worker(job_id, provider, model, eleven_key, sync_key, fal_key="", da
             elif provider == "topview":
                 if not topview_key: raise UserError(_LS_DOWN)
                 _topview_wan3_lipsync(upload_path, dubbed_audio, topview_key, raw_video, jobs_progress[key], job_id, resolution)
-            else:
+            else:       # "eleven" (1.129.0)
                 if not eleven_key: raise UserError(_LS_DOWN)
-                _elevenlabs_lipsync(upload_path, dubbed_audio, eleven_key, raw_video, jobs_progress[key])
+                _elevenlabs_lipsync(upload_path, dubbed_audio, eleven_key, raw_video, jobs_progress[key], job_id, resolution)
         else:
             if not sync_key: raise UserError(_LS_DOWN)
             jobs_progress[key]["message"] = "Retrieving your lip-sync video..."
