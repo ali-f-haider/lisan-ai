@@ -6689,6 +6689,34 @@ def _submit_acting(job, dub, r, text, pool, d, stretch=None, tag="take"):
         return None
 
 
+try:      # 1.132.0: share of the acted lines that may fail for a technical reason before the dub is stopped (env, 0.1 - 0.9)
+    ACTING_ERROR_SHARE = min(0.9, max(0.1, float(os.environ.get("LONGDUB_ACTING_ERROR_SHARE") or 0.3)))
+except ValueError:
+    ACTING_ERROR_SHARE = 0.3
+ACTING_ERROR_MIN_LINES = 5
+
+
+def _acting_service_broken(dub, sids):
+    """1.132.0: "" when the film-like takes went normally; otherwise a short report for the log. A take that failed for a
+    TECHNICAL reason (the service answered with an error, gave no take in time, or could not be started) counts; a take the
+    service refused for its content, or that failed the word check, does not: those are about single lines. The dub is
+    stopped when at least ACTING_ERROR_MIN_LINES lines and ACTING_ERROR_SHARE of the acted lines failed that way."""
+    try:
+        sids = [s for s in sids if s]
+        if not sids:
+            return ""
+        acting = dub.get("acting") or {}
+        bad = [str(acting.get(s) or "") for s in sids
+               if str(acting.get(s) or "").startswith(("error", "no take", "not started"))]
+        if len(bad) < ACTING_ERROR_MIN_LINES or len(bad) < ACTING_ERROR_SHARE * len(sids):
+            return ""
+        import collections
+        common, k = collections.Counter(b[:100] for b in bad).most_common(1)[0]
+        return f"{len(bad)} of {len(sids)} acted lines failed for a technical reason; most often ({k}x): {common}"
+    except Exception:
+        return ""
+
+
 def _finish_acting(job, dub, rows, pend, pool, loud_ref, d):
     """1.125.0: places the finished film-like takes, line by line in order, after every line has its standard take. A take that
     is still too long is acted once more to a slowed-down original (this second take counts twice in the price), all at the
@@ -7500,6 +7528,15 @@ def _run_dubbing(job):
             if act_pend_:
                 _finish_acting(job, dub, rows, act_pend_, acting_pool, loud_ref, d)
             acting_pool.shutdown(wait=False, cancel_futures=True)
+            broken_ = _acting_service_broken(dub, list(act_pend_ or {}))
+            if broken_:
+                # 1.132.0: the acting service failed on many lines: stop instead of finishing the film with the standard voices
+                # (Ali, 18 Dec 2026: 42 of 63 lines were refused for a technical reason and the dub was delivered anyway).
+                # _fail gives the dubbing credits back and returns the project to the review with all its lines.
+                _ev(job, "acting_service_failed", "failed", broken_)
+                _fail(job, "The voice service had a technical problem with many lines, so the dubbing was stopped instead of "
+                           "being finished with other voices. Please try again later", "dub")
+                return
         if lazy_:
             # 1.126.0: the lines that kept the standard voice are spoken again with their speaker's own copied voice (copied
             # now, only for those speakers); every speaker who was never copied gets his clone charge back
