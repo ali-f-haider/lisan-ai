@@ -82,7 +82,9 @@ class LimitsHaveOneSourceTests(unittest.TestCase):
         return {"short_min_sec": num(main_src, "NO_LIPSYNC_MIN_SEC"), "short_max_sec": num(main_src, "NO_LIPSYNC_MAX_SEC"),
                 "short_lipsync_max_sec": num(main_src, "LIPSYNC_MAX_SEC"), "short_max_mb": num(main_src, "MAX_UPLOAD_MB"),
                 "short_trim_max_mb": num(main_src, "MAX_TRIM_UPLOAD_MB"), "long_min_sec": int(float(re.search(r"^MIN_SEC\s*=\s*([\d.]+)", svc, re.M).group(1))),
-                "long_max_min": num(read("speaker_vote_live.py"), "ENGINE_MAX_MIN"), "long_max_upload_mb": 2 * 1024}
+                "long_max_min": num(read("speaker_vote_live.py"), "ENGINE_MAX_MIN"), "long_max_upload_mb": 2 * 1024,
+                # 1.129.2: an admin setting (longDubLipsyncMaxMin); the page shows its default until /api/limits answers
+                "long_lipsync_max_min": 3 if '"long_lipsync_max_min": _long_lipsync_max_min()' in body else None}
 
     def test_the_numbers_written_in_the_pages_equal_the_server_limits(self):
         limits = self.server_limits()

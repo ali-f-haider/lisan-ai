@@ -72,6 +72,11 @@
           if (spots[k].hasAttribute("data-ar-digits")) txt = txt.replace(/[0-9]/g, function (c) { return "٠١٢٣٤٥٦٧٨٩".charAt(+c); });
           spots[k].textContent = txt;
         }
+        // 1.129.2: the "alpha" sentences about lip-sync are shown only while lip-sync runs on the engine that is still in alpha
+        if (d.lipsync_alpha === false) {
+          var al = document.querySelectorAll("[data-lip-alpha]");
+          for (var a = 0; a < al.length; a++) al[a].hidden = true;
+        }
       }).catch(function () {});
     }
   });

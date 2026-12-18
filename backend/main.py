@@ -6545,7 +6545,16 @@ def _public_limits():
         # 1.129.1: lip-sync is shown as "Alpha" while it runs on Wan 3.0; with Eleven Lipsync chosen in admin the badge and the
         # alpha notes go away (mode_switch.js reads this), and they come back when the admin switches back.
         "lipsync_alpha": _lipsync_alpha(),
+        "long_lipsync_max_min": _long_lipsync_max_min(),
     }
+
+
+def _long_lipsync_max_min():
+    """1.129.2: the longest long dub with lip-sync (admin: longDubLipsyncMaxMin), for the Help page."""
+    try:
+        return max(1, int(float((_get_pricing_config() or {}).get("longDubLipsyncMaxMin") or 3)))
+    except Exception:
+        return 3
 
 
 def _lipsync_alpha():
